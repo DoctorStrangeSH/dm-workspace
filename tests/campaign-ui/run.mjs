@@ -57,7 +57,7 @@ const result = await build({
         builder.onResolve(
           {
             filter:
-              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls|summons))$/,
+              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|session-recaps|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls|summons))$/,
           },
           () => ({ path: path.join(root, 'tests/campaign-ui/mocks.tsx') })
         )
@@ -1775,7 +1775,7 @@ try {
           for (const card of [first, past]) {
             expect(
               await card
-                .getByRole('heading')
+                .getByRole('heading', { level: 3 })
                 .evaluate(
                   (el) =>
                     el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace !== 'nowrap'

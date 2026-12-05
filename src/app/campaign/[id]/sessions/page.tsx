@@ -3,7 +3,7 @@ export const instant = false
 import { connection } from 'next/server'
 import { notFound, redirect } from 'next/navigation'
 import { getCampaignAccess } from '@/lib/queries/access'
-import { getSessions } from '@/lib/queries/sessions'
+import { getSessionRecaps, getSessions } from '@/lib/queries/sessions'
 import { Breadcrumbs } from '@/components/breadcrumbs'
 import { SessionsClient } from './sessions-client'
 import { Calendar } from 'lucide-react'
@@ -23,7 +23,10 @@ export default async function SessionsPage({ params }: { params: Promise<{ id: s
   if (!campaign) notFound()
   if (!isMember) redirect('/dashboard')
 
-  const sessions = await getSessions(campaignId)
+  const [sessions, recaps] = await Promise.all([
+    getSessions(campaignId),
+    getSessionRecaps(campaignId, isDm),
+  ])
 
   // eslint-disable-next-line react-hooks/purity
   const initialNow = Date.now()
@@ -61,6 +64,7 @@ export default async function SessionsPage({ params }: { params: Promise<{ id: s
         campaignId={campaignId}
         initialNow={initialNow}
         initialSessions={sessions}
+        initialRecaps={recaps}
         isDm={isDm}
         viewerId={viewerId}
       />

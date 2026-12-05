@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { RecapContent, RecapMode } from '../../src/lib/sessions/recap'
 import { tokenTransport } from './token-transport'
 import type { AnchorHTMLAttributes } from 'react'
 import type {
@@ -481,6 +482,31 @@ export async function deleteSession(...args: unknown[]) {
 }
 export async function setRsvp(...args: unknown[]) {
   return sessionAction('setRsvp', args)
+}
+
+export async function saveSessionRecap(
+  campaignId: string,
+  sessionId: string,
+  revision: number,
+  mode: RecapMode,
+  content: RecapContent
+) {
+  const result = await sessionAction('saveSessionRecap', [
+    campaignId,
+    sessionId,
+    revision,
+    mode,
+    content,
+  ])
+  if (result.error) return { error: 'conflict' }
+  return {
+    recap: {
+      ...content,
+      session_id: sessionId,
+      revision: revision + 1,
+      published: mode === 'publish',
+    },
+  }
 }
 
 async function campaignAction(name: string, args: unknown[]) {
