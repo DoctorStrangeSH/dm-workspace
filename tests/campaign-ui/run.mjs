@@ -554,17 +554,40 @@ try {
     }
   )
   await scenario(
-    'desktop session chat toggle removes the third pane without an orphan grid row',
+    'desktop session focuses the map while keeping zoom, chapter and chat available',
     { url: '/session' },
     async (page) => {
       await expect(page.getByTestId('scene')).toBeVisible()
       await expect(page.getByTestId('chapter')).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'У входа' })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: 'Осмотреть печать' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Квест' })).toHaveAttribute('target', '_blank')
+      const map = page.getByRole('region', {
+        name: 'Игровая карта — используйте стрелки для прокрутки',
+      })
+      const widthBefore = await map.evaluate((el) => el.clientWidth)
+      await page.getByRole('button', { name: 'Увеличить масштаб карты', exact: true }).click()
+      const zoom = page.getByRole('button', { name: 'Показать карту в масштабе 100%' })
+      const manualZoom = await zoom.textContent()
+      expect(manualZoom).not.toBe('100%')
+      const focus = page.getByRole('button', { name: 'Фокус на карте' })
+      await focus.click()
+      await expect(focus).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByTestId('chapter')).toBeHidden()
+      expect(await map.evaluate((el) => el.clientWidth)).toBeGreaterThan(widthBefore)
       await page.getByRole('button', { name: 'Чат', exact: true }).first().click()
+      await expect(page.getByRole('log')).toBeVisible()
+      await expect(map).toBeVisible()
+      await expect(zoom).toHaveText(manualZoom)
+      await focus.click()
+      await expect(focus).toHaveAttribute('aria-pressed', 'false')
+      await expect(page.getByTestId('chapter')).toBeVisible()
       await expect(page.getByRole('log')).toBeVisible()
       await page.getByRole('button', { name: 'Скрыть чат', exact: true }).click()
       await expect(page.getByRole('log')).not.toBeVisible()
       await expect(page.getByTestId('scene')).toBeVisible()
       await expect(page.getByTestId('chapter')).toBeVisible()
+      await expect(zoom).toHaveText(manualZoom)
     }
   )
   await scenario(

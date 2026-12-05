@@ -1489,6 +1489,7 @@ export const ru: Dictionary = {
   'characters.noSubclass': 'Без подкласса',
   'session.chapterTab': 'Глава',
   'session.sceneTab': 'Карта',
+  'session.focusMap': 'Фокус на карте',
   'chat.closeHint': 'Закрыть (Esc)',
   'chat.messagePlaceholder': 'Сообщение…',
   'chat.sendHint': 'Отправить (Enter)',
