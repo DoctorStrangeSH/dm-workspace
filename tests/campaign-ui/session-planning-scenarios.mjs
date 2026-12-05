@@ -1,5 +1,69 @@
 import { readFile } from 'node:fs/promises'
 export async function sessionPlanningScenarios(scenario, expect, output) {
+  await scenario(
+    'session recap saves, publishes, withdraws and keeps conflicting edits',
+    {
+      url: '/?screen=sessions',
+      mobile: true,
+      width: 320,
+    },
+    async (page) => {
+      await page.getByText('Прошлые игры', { exact: false }).click()
+      await page.getByRole('button', { name: 'Записать итоги' }).click()
+      const events = page.getByRole('textbox', { name: 'Что произошло' })
+      await expect(events).toBeFocused()
+      await expect(page.getByRole('button', { name: 'Сохранить черновик' })).toBeDisabled()
+      await events.fill('Отряд добрался до обсерватории.')
+      await page.evaluate(() => {
+        window.__uiLab.sessionOutcome = 'success'
+      })
+      await page.getByRole('button', { name: 'Сохранить черновик' }).click()
+      await expect(page.getByText('Черновик сохранён.')).toBeVisible()
+      await page.getByRole('button', { name: 'Опубликовать', exact: true }).click()
+      await expect(page.getByText('Итоги опубликованы.')).toBeVisible()
+      await page.getByRole('button', { name: 'Снять с публикации' }).click()
+      await expect(page.getByText('Публикация снята.', { exact: false })).toBeVisible()
+      const actions = await page.evaluate(() => window.__uiLab.sessionActions)
+      expect(actions.map(({ args }) => args.slice(0, 4))).toEqual([
+        ['test', 'offline-past-session', 0, 'draft'],
+        ['test', 'offline-past-session', 1, 'publish'],
+        ['test', 'offline-past-session', 2, 'unpublish'],
+      ])
+      await page.evaluate(() => {
+        window.__uiLab.sessionOutcome = 'error'
+      })
+      await events.fill('Группа открыла дверь.')
+      await page.getByRole('button', { name: 'Сохранить черновик' }).click()
+      await expect(page.getByRole('alert')).toContainText('Сохранённая версия изменилась')
+      await expect(events).toHaveValue('Группа открыла дверь.')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true
+      )
+    }
+  )
+
+  for (const [role, state, visible] of [
+    ['player', 'draft', false],
+    ['player', 'published', true],
+    ['dm', 'draft', true],
+  ]) {
+    await scenario(
+      `session recap visibility for ${role} and ${state}`,
+      {
+        url: `/?screen=sessions&lang=en&role=${role}&recap=${state}`,
+      },
+      async (page) => {
+        await page.getByText('Past games', { exact: false }).click()
+        const text = page.getByText('The party reached the observatory.', { exact: true })
+        if (visible) await expect(text).toBeVisible()
+        else await expect(text).toHaveCount(0)
+        await expect(page.getByRole('button', { name: 'Edit recap' })).toHaveCount(
+          role === 'dm' ? 1 : 0
+        )
+      }
+    )
+  }
+
   for (const [lang, theme, role, mobile] of [
     ['ru', 'dark', 'dm', false],
     ['en', 'light', 'player', true],

@@ -537,6 +537,20 @@ function Fixture() {
                 initialNow={Date.parse('2026-11-07T12:00:00Z')}
                 campaignId="test"
                 initialSessions={query.has('sessionsEmpty') ? [] : sessions}
+                initialRecaps={
+                  query.has('recap')
+                    ? {
+                        'offline-past-session': {
+                          session_id: 'offline-past-session',
+                          events: 'The party reached the observatory.',
+                          decisions: '',
+                          next_steps: '',
+                          published: query.get('recap') === 'published',
+                          revision: 1,
+                        },
+                      }
+                    : undefined
+                }
                 viewerId={query.get('viewer') ?? 'self'}
                 isDm={isDm}
               />

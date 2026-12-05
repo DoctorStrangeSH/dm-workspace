@@ -22,10 +22,13 @@ import { useToast } from '@/components/toast/toast-provider'
 import { Button, Card, Dialog, Input, Textarea, EmptyState, Badge } from '@/components/ui'
 import { useI18n, useT } from '@/lib/i18n'
 import { RSVP_LABELS, type SessionWithRsvp, type RsvpStatus } from '@/lib/types'
+import type { SessionRecap } from '@/lib/sessions/recap'
+import { SessionRecapPanel } from './session-recap'
 
 interface Props {
   campaignId: string
   initialSessions: SessionWithRsvp[]
+  initialRecaps?: Record<string, SessionRecap> | null
   isDm: boolean
   viewerId: string | null
   initialNow: number
@@ -36,7 +39,14 @@ const subscribeToTimeZone = () => () => {}
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 const serverTimeZone = () => 'UTC'
 
-export function SessionsClient({ campaignId, initialSessions, isDm, viewerId, initialNow }: Props) {
+export function SessionsClient({
+  campaignId,
+  initialSessions,
+  initialRecaps = {},
+  isDm,
+  viewerId,
+  initialNow,
+}: Props) {
   const { t } = useI18n()
   const timeZone = useSyncExternalStore(subscribeToTimeZone, browserTimeZone, serverTimeZone)
   const router = useRouter()
@@ -174,6 +184,17 @@ export function SessionsClient({ campaignId, initialSessions, isDm, viewerId, in
             }}
             onRsvp={(status) => handleRsvp(session.id, status)}
             isPending={isPending}
+            recapPanel={
+              key === 'past' &&
+              (initialRecaps ? (
+                <SessionRecapPanel
+                  campaignId={campaignId}
+                  sessionId={session.id}
+                  initialRecap={initialRecaps[session.id]}
+                  isDm={isDm}
+                />
+              ) : null)
+            }
           />
         ))
         return key === 'past' ? (
@@ -184,6 +205,11 @@ export function SessionsClient({ campaignId, initialSessions, isDm, viewerId, in
             <summary className="min-h-11 cursor-pointer content-center rounded-lg font-semibold text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]">
               {t(title)} · {entries.length}
             </summary>
+            {isDm && initialRecaps === null && (
+              <p role="status" className="text-sm text-[var(--text-muted)]">
+                {t('sessions.recap.loadError')}
+              </p>
+            )}
             <div className="mt-3 space-y-3">{cards}</div>
           </details>
         ) : (
@@ -293,6 +319,7 @@ function SessionCard({
   onDelete,
   onRsvp,
   isPending,
+  recapPanel,
 }: {
   session: SessionWithRsvp
   now: number
@@ -305,6 +332,7 @@ function SessionCard({
   onDelete: () => void
   onRsvp: (status: RsvpStatus) => void
   isPending: boolean
+  recapPanel: React.ReactNode
 }) {
   const { t, lang } = useI18n()
   const titleId = useId()
@@ -461,6 +489,7 @@ function SessionCard({
           )}
         </div>
       )}
+      {recapPanel}
       {((timing && !isPast) || isDm) && (
         <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border-default)] pt-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
           {timing && !isPast && (

@@ -104,33 +104,45 @@ export async function routeScenarios(scenario, expect, output) {
       const layer = page.getByTestId('route-layer')
       const preview = page.getByTestId('route-path')
       const controls = page.getByRole('region', { name: 'Планирование маршрута', exact: true })
+      const zoomLevel = page.getByRole('button', { name: 'Показать карту в масштабе 100%' })
       for (const mode of ['fit', 'actual', 'zoom']) {
-        if (mode === 'fit') await page.getByRole('button', { name: 'Вписать', exact: true }).click()
-        if (mode === 'actual')
-          await page
-            .getByRole('button', { name: 'Показать карту в масштабе 100%', exact: true })
-            .click()
-        if (mode === 'zoom')
+        if (mode === 'fit') {
+          await page.getByRole('button', { name: 'Вписать', exact: true }).click()
+          await expect(zoomLevel).not.toHaveText('100%')
+        } else if (mode === 'actual') {
+          await zoomLevel.click()
+          await expect(zoomLevel).toHaveText('100%')
+        } else {
           await page.getByRole('button', { name: 'Увеличить масштаб карты', exact: true }).click()
+          await expect(zoomLevel).toHaveText('125%')
+        }
         const clear = controls.getByRole('button', { name: 'Очистить путь', exact: true })
         if (await clear.isEnabled()) await clear.click()
         const viewport = page.getByRole('region', {
           name: 'Игровая карта — используйте стрелки для прокрутки',
         })
         await viewport.scrollIntoViewIfNeeded()
-        await viewport.evaluate((el) => {
-          el.scrollLeft = 40
-          el.scrollTop = 30
-        })
-        const bounds = await layer.boundingBox()
+        // Wait for the map's queued zoom recenter before setting the test viewport.
+        await viewport.evaluate(
+          (el) =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => {
+                el.scrollLeft = 40
+                el.scrollTop = 30
+                resolve()
+              })
+            )
+        )
         for (const point of [
           { x: 2.5, y: 2.5 },
           { x: 5.5, y: 6.5 },
-        ])
+        ]) {
+          const bounds = await layer.boundingBox()
           await page.mouse.click(
             bounds.x + (point.x * bounds.width) / 24,
             bounds.y + (point.y * bounds.height) / 16
           )
+        }
         await expect(preview).toHaveAttribute('data-feet', '25')
         await expect(preview).toHaveAttribute('points', '125,125 275,325')
         const summaryBox = await page.getByTestId('route-map-summary').boundingBox()
