@@ -348,6 +348,8 @@ export const en: Dictionary = {
   'chapters.empty.title': 'No chapters yet',
   'chapters.empty.descriptionDm': 'Create the first chapter to start writing your adventure.',
   'chapters.empty.descriptionPlayer': 'The DM has not added any chapters yet.',
+  'chapters.updated': 'Updated:',
+  'chapters.visibleToPlayers': 'Visible to players',
   'chapters.hiddenFromPlayers': 'Hidden from players',
   'chapters.hide': 'Hide from players',
   'chapters.show': 'Show to players',

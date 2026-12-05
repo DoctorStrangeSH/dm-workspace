@@ -16,7 +16,7 @@ export function MobileBottomNav({ campaignId }: { campaignId: string }) {
   const moreActive = isNavigationOpen || !items.some((item) => isCampaignNavActive(pathname, item))
   const itemClass = (active: boolean) =>
     cn(
-      'relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition-colors touch-manipulation active:bg-[var(--bg-active)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)]',
+      'relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors touch-manipulation active:bg-[var(--bg-active)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)]',
       active
         ? 'text-[var(--accent-text)]'
         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'

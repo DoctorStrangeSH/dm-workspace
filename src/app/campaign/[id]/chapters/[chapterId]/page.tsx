@@ -7,6 +7,8 @@ import { getCampaignAccess } from '@/lib/queries/access'
 import { EyeOff, Eye } from 'lucide-react'
 import ChapterEditorLazy from './chapter-editor-lazy'
 import { Breadcrumbs } from '@/components/breadcrumbs'
+import { getLang } from '@/lib/i18n/get-lang'
+import { createT, getDictionary } from '@/lib/i18n/dictionaries'
 import type { Chapter } from '@/lib/types'
 import type { EntitySuggestion } from '@/lib/codemirror/wikilink-completion'
 
@@ -16,6 +18,9 @@ export default async function ChapterPage({
   params: Promise<{ id: string; chapterId: string }>
 }) {
   await connection()
+
+  const lang = await getLang()
+  const t = createT(getDictionary(lang))
 
   const { id: campaignId, chapterId } = await params
   const { campaign, isDm, isMember } = await getCampaignAccess(campaignId)
@@ -60,9 +65,9 @@ export default async function ChapterPage({
     <div className="max-w-6xl">
       <Breadcrumbs
         items={[
-          { label: 'Дашборд', href: '/dashboard' },
+          { label: t('nav.dashboard'), href: '/dashboard' },
           { label: campaign.name, href: `/campaign/${campaignId}` },
-          { label: 'Главы', href: `/campaign/${campaignId}/chapters` },
+          { label: t('nav.chapters'), href: `/campaign/${campaignId}/chapters` },
           { label: ch.title },
         ]}
         className="mb-4"
@@ -72,25 +77,27 @@ export default async function ChapterPage({
         <h1 className="text-2xl font-bold text-[var(--text-primary)]">{ch.title}</h1>
         <div className="mt-2 flex items-center gap-3 text-xs text-[var(--text-muted)]">
           <span>
-            Обновлено:{' '}
-            {new Date(ch.updated_at).toLocaleString('ru-RU', {
-              day: 'numeric',
-              month: 'short',
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            {t('chapters.updated')}{' '}
+            <time dateTime={ch.updated_at}>
+              {new Date(ch.updated_at).toLocaleString(lang, {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </time>
           </span>
           {isDm && (
             <span className="flex items-center gap-1">
               {ch.is_visible_to_players ? (
                 <>
                   <Eye size={12} className="text-[var(--success)]" />
-                  <span className="text-[var(--success)]">Видна игрокам</span>
+                  <span className="text-[var(--success)]">{t('chapters.visibleToPlayers')}</span>
                 </>
               ) : (
                 <>
                   <EyeOff size={12} className="text-[var(--warning)]" />
-                  <span className="text-[var(--warning)]">Скрыта от игроков</span>
+                  <span className="text-[var(--warning)]">{t('chapters.hiddenFromPlayers')}</span>
                 </>
               )}
             </span>
