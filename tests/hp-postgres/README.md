@@ -95,7 +95,7 @@ separate summary to `results/candidate.json`. The captured baseline and its
 report remain available through the default command.
 
 The experiment uses local administrative connections to check damage,
-creation and relinking of tokens. PostgreSQL locks the character before locking
+creation, relinking, unlinking and explicit deletion of tokens. PostgreSQL locks the character before locking
 sibling tokens in ID order. The tests observe actual overlap in both target orders,
 then check that two hits of 3 and 4 from 20 leave the character and both tokens
 at 13. They also check rejection of malformed HP, existing drift and
@@ -115,5 +115,12 @@ damage on either character before and after the relink, and rejection of damage
 that targeted the old link while waiting. Stale links and cross-campaign
 requests fail before any change to the rows or outbox.
 
-Unlinking, other HP writers and authenticated DEV acceptance remain open in
-the [rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).
+Unlinking keeps the token's current and maximum HP at the point where its
+link is removed. Explicit deletion removes the token from subsequent updates.
+Tests cover damage to a sibling in both transaction orders and verify that
+damage already waiting on the removed link returns a conflict. A removal
+request with a stale link preserves all rows and local outbox events.
+
+Other HP writers, indirect deletions through foreign-key actions and
+authenticated DEV acceptance remain open in the
+[rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).

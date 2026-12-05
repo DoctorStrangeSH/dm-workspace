@@ -228,6 +228,57 @@ BEGIN
 END
 $function$;
 
+CREATE FUNCTION hp_lab.coordinated_remove_token_link(
+  target_id uuid, expected_character_id uuid, delete_token boolean
+)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $function$
+DECLARE
+  target_campaign_id uuid;
+  locked_hp record;
+  previous_hp integer;
+BEGIN
+  IF target_id IS NULL OR expected_character_id IS NULL OR delete_token IS NULL THEN
+    RAISE EXCEPTION 'Invalid link removal request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT token.campaign_id INTO target_campaign_id
+  FROM public.tokens AS token
+  WHERE token.id = target_id AND token.character_id = expected_character_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
+  END IF;
+
+  SELECT * INTO STRICT locked_hp
+  FROM hp_lab.lock_linked_hp(expected_character_id, target_campaign_id);
+
+  IF NOT (target_id = ANY(locked_hp.token_ids)) THEN
+    RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
+  END IF;
+
+  IF delete_token THEN
+    DELETE FROM public.tokens
+    WHERE id = target_id AND character_id = expected_character_id
+    RETURNING hp_current INTO previous_hp;
+  ELSE
+    UPDATE public.tokens
+    SET character_id = NULL
+    WHERE id = target_id AND character_id = expected_character_id
+    RETURNING hp_current INTO previous_hp;
+  END IF;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Link removal incomplete' USING ERRCODE = '40001';
+  END IF;
+
+  RETURN previous_hp;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION hp_lab.coordinated_remove_token_link(uuid, uuid, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_relink_token(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.lock_linked_hp(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_token(uuid, uuid, uuid) FROM PUBLIC;

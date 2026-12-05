@@ -558,6 +558,12 @@ try {
     const secondData = { hp: { current: 12, max: 24 }, notes: 'preserve-second' }
     const relink = (client, token = T, from = H, to = secondCharacter) =>
       client.query('SELECT hp_lab.coordinated_relink_token($1,$2,$3) AS hp', [token, from, to])
+    const removeTokenLink = (client, deleteToken, expectedCharacter = H) =>
+      client.query('SELECT hp_lab.coordinated_remove_token_link($1,$2,$3) AS hp', [
+        T,
+        expectedCharacter,
+        deleteToken,
+      ])
     async function seedSecondCharacter() {
       await lab.db.query(
         'INSERT INTO public.characters(id,campaign_id,user_id,name,data_json) VALUES ($1,$2,$3,$4,$5)',
@@ -602,6 +608,8 @@ try {
           await rejectedWithoutWrites(client, () => damage(client), '42501')
           await rejectedWithoutWrites(client, () => createLinkedToken(client), '42501')
           await rejectedWithoutWrites(client, () => relink(client), '42501')
+          await rejectedWithoutWrites(client, () => removeTokenLink(client, false), '42501')
+          await rejectedWithoutWrites(client, () => removeTokenLink(client, true), '42501')
           await rejectedWithoutWrites(
             client,
             () => client.query('SELECT * FROM hp_lab.lock_linked_hp($1,$2)', [H, C]),
@@ -782,6 +790,80 @@ try {
           await rejectedWithoutWrites(lab.db, () => relink(lab.db, T, H, foreignH), '40001')
         }
       )
+
+      for (const deleteToken of [false, true]) {
+        const operation = deleteToken ? 'delete' : 'unlink'
+        for (const removalFirst of [false, true]) {
+          await scenario(
+            t,
+            `candidate serializes ${operation} and sibling damage (removal first: ${removalFirst})`,
+            async () => {
+              const a = await lab.connect('hp-lab-removal-first')
+              const b = await lab.connect('hp-lab-removal-second')
+              const ids = await blockedBy(b, a)
+              await a.query('BEGIN')
+              try {
+                const first = removalFirst
+                  ? await removeTokenLink(a, deleteToken)
+                  : await damage(a, T2)
+                assert.equal(first.rows[0].hp, removalFirst ? 20 : 17)
+                const second = pending(
+                  removalFirst ? damage(b, T2) : removeTokenLink(b, deleteToken)
+                )
+                await waitForBlock(ids)
+                await a.query('COMMIT')
+                const outcome = await second
+                assert.ifError(outcome.error)
+                assert.equal(outcome.value.rows[0].hp, 17)
+                assert.deepEqual(await state(), {
+                  hp: { ...initial, hp: { current: 17, max: 20 } },
+                  tokens: deleteToken ? [17] : [removalFirst ? 20 : 17, 17],
+                })
+                const rows = (await snapshot()).tokens
+                assert.equal(rows.find(({ id }) => id === T2).character_id, H)
+                if (deleteToken) assert.ok(!rows.some(({ id }) => id === T))
+                else {
+                  const detached = rows.find(({ id }) => id === T)
+                  assert.equal(detached.character_id, null)
+                  assert.equal(detached.hp_max, 20)
+                }
+              } finally {
+                await a.query('ROLLBACK')
+              }
+            }
+          )
+        }
+
+        await scenario(
+          t,
+          `candidate rejects damage that waited on a token after ${operation}`,
+          async () => {
+            const a = await lab.connect('hp-lab-removing-target')
+            const b = await lab.connect('hp-lab-damaging-target')
+            const ids = await blockedBy(b, a)
+            await a.query('BEGIN')
+            try {
+              await removeTokenLink(a, deleteToken)
+              const second = pending(damage(b, T))
+              await waitForBlock(ids)
+              await a.query('COMMIT')
+              assert.equal((await second).error?.code, '40001')
+              assert.deepEqual(await state(), {
+                hp: initial,
+                tokens: deleteToken ? [20] : [20, 20],
+              })
+            } finally {
+              await a.query('ROLLBACK')
+            }
+          }
+        )
+      }
+
+      await scenario(t, 'candidate rejects stale link removals without changes', async () => {
+        await removeTokenLink(lab.db, false)
+        await rejectedWithoutWrites(lab.db, () => removeTokenLink(lab.db, false), '40001')
+        await rejectedWithoutWrites(lab.db, () => removeTokenLink(lab.db, true), '40001')
+      })
 
       await scenario(t, 'candidate rejects an incomplete character HP object', async () => {
         await reset({ ...initial, hp: { max: 20 } })
