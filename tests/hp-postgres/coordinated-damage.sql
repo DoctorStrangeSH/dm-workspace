@@ -164,6 +164,71 @@ BEGIN
 END
 $function$;
 
+CREATE FUNCTION hp_lab.coordinated_relink_token(
+  target_id uuid, expected_character_id uuid, new_character_id uuid
+)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $function$
+DECLARE
+  target_campaign_id uuid;
+  old_hp record;
+  new_hp record;
+  locked_characters integer;
+  relinked_hp integer;
+BEGIN
+  IF target_id IS NULL OR expected_character_id IS NULL OR new_character_id IS NULL
+     OR expected_character_id = new_character_id THEN
+    RAISE EXCEPTION 'Invalid relink request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT token.campaign_id INTO target_campaign_id
+  FROM public.tokens AS token
+  WHERE token.id = target_id AND token.character_id = expected_character_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
+  END IF;
+
+  -- Both character locks precede any token lock, regardless of move direction.
+  PERFORM 1
+  FROM public.characters AS character
+  WHERE character.id IN (expected_character_id, new_character_id)
+    AND character.campaign_id = target_campaign_id
+  ORDER BY character.id
+  FOR UPDATE;
+  GET DIAGNOSTICS locked_characters = ROW_COUNT;
+
+  IF locked_characters <> 2 THEN
+    RAISE EXCEPTION 'Expected both characters in the token campaign' USING ERRCODE = '40001';
+  END IF;
+
+  SELECT * INTO STRICT old_hp
+  FROM hp_lab.lock_linked_hp(expected_character_id, target_campaign_id);
+  IF NOT (target_id = ANY(old_hp.token_ids)) THEN
+    RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
+  END IF;
+
+  SELECT * INTO STRICT new_hp
+  FROM hp_lab.lock_linked_hp(new_character_id, target_campaign_id);
+
+  UPDATE public.tokens
+  SET character_id = new_character_id, hp_current = new_hp.current_hp, hp_max = new_hp.max_hp
+  WHERE id = target_id
+    AND campaign_id = target_campaign_id
+    AND character_id = expected_character_id
+  RETURNING hp_current INTO relinked_hp;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Relink update incomplete' USING ERRCODE = '40001';
+  END IF;
+
+  RETURN relinked_hp;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION hp_lab.coordinated_relink_token(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.lock_linked_hp(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_token(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_damage(uuid, integer) FROM PUBLIC;

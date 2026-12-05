@@ -554,12 +554,54 @@ try {
     const createLinkedToken = (client, scene = S2, character = H) =>
       client.query('SELECT hp_lab.coordinated_linked_token($1,$2,$3) AS hp', [T3, scene, character])
 
-    await test('candidate linked damage and creation in the local PostgreSQL fixture', async (t) => {
+    const secondCharacter = id(3, 3)
+    const secondData = { hp: { current: 12, max: 24 }, notes: 'preserve-second' }
+    const relink = (client, token = T, from = H, to = secondCharacter) =>
+      client.query('SELECT hp_lab.coordinated_relink_token($1,$2,$3) AS hp', [token, from, to])
+    async function seedSecondCharacter() {
+      await lab.db.query(
+        'INSERT INTO public.characters(id,campaign_id,user_id,name,data_json) VALUES ($1,$2,$3,$4,$5)',
+        [secondCharacter, C, U.owner, 'second local character', secondData]
+      )
+      await createLinkedToken(lab.db, S2, secondCharacter)
+    }
+    async function checkRelinkState(sourceHp, destinationHp, swapped = false) {
+      const { characters, tokens } = await snapshot()
+      assert.deepEqual(characters.find(({ id }) => id === H).data_json, {
+        ...initial,
+        hp: { current: sourceHp, max: 20 },
+      })
+      assert.deepEqual(characters.find(({ id }) => id === secondCharacter).data_json, {
+        ...secondData,
+        hp: { current: destinationHp, max: 24 },
+      })
+      assert.deepEqual(
+        tokens.map(({ id, character_id, hp_current, hp_max }) => [
+          id,
+          character_id,
+          hp_current,
+          hp_max,
+        ]),
+        [
+          [T, secondCharacter, destinationHp, 24],
+          [T2, H, sourceHp, 20],
+          [
+            T3,
+            swapped ? H : secondCharacter,
+            swapped ? sourceHp : destinationHp,
+            swapped ? 20 : 24,
+          ],
+        ]
+      )
+    }
+
+    await test('candidate linked HP and token changes in the local PostgreSQL fixture', async (t) => {
       await scenario(t, 'candidate is unavailable to application roles', async () => {
         for (const role of ['authenticated', 'anon', 'service_role']) {
           const client = await actor(U.owner, role)
           await rejectedWithoutWrites(client, () => damage(client), '42501')
           await rejectedWithoutWrites(client, () => createLinkedToken(client), '42501')
+          await rejectedWithoutWrites(client, () => relink(client), '42501')
           await rejectedWithoutWrites(
             client,
             () => client.query('SELECT * FROM hp_lab.lock_linked_hp($1,$2)', [H, C]),
@@ -662,6 +704,82 @@ try {
         async () => {
           await lab.db.query('UPDATE public.tokens SET hp_current=18 WHERE id=$1', [T2])
           await rejectedWithoutWrites(lab.db, () => createLinkedToken(lab.db), '40001')
+        }
+      )
+
+      for (const [side, damagedToken] of [
+        ['source', T2],
+        ['destination', T3],
+      ]) {
+        for (const relinkFirst of [false, true]) {
+          await scenario(
+            t,
+            `candidate serializes relink and ${side} damage (relink first: ${relinkFirst})`,
+            async () => {
+              await seedSecondCharacter()
+              const a = await lab.connect('hp-lab-relink-first')
+              const b = await lab.connect('hp-lab-relink-second')
+              const ids = await blockedBy(b, a)
+              await a.query('BEGIN')
+              try {
+                if (relinkFirst) await relink(a)
+                else await damage(a, damagedToken)
+                const second = pending(relinkFirst ? damage(b, damagedToken) : relink(b))
+                await waitForBlock(ids)
+                await a.query('COMMIT')
+                assert.ifError((await second).error)
+                await checkRelinkState(side === 'source' ? 17 : 20, side === 'destination' ? 9 : 12)
+              } finally {
+                await a.query('ROLLBACK')
+              }
+            }
+          )
+        }
+      }
+
+      await scenario(t, 'candidate rejects damage that waited on a moved target', async () => {
+        await seedSecondCharacter()
+        const a = await lab.connect('hp-lab-moving-target')
+        const b = await lab.connect('hp-lab-damage-moving-target')
+        const ids = await blockedBy(b, a)
+        await a.query('BEGIN')
+        try {
+          await relink(a)
+          const second = pending(damage(b, T))
+          await waitForBlock(ids)
+          await a.query('COMMIT')
+          assert.equal((await second).error?.code, '40001')
+          await checkRelinkState(20, 12)
+        } finally {
+          await a.query('ROLLBACK')
+        }
+      })
+
+      await scenario(t, 'candidate serializes relinks in opposite directions', async () => {
+        await seedSecondCharacter()
+        const a = await lab.connect('hp-lab-relink-forward')
+        const b = await lab.connect('hp-lab-relink-reverse')
+        const ids = await blockedBy(b, a)
+        await a.query('BEGIN')
+        try {
+          await relink(a)
+          const second = pending(relink(b, T3, secondCharacter, H))
+          await waitForBlock(ids)
+          await a.query('COMMIT')
+          assert.ifError((await second).error)
+          await checkRelinkState(20, 12, true)
+        } finally {
+          await a.query('ROLLBACK')
+        }
+      })
+
+      await scenario(
+        t,
+        'candidate rejects a stale or cross-campaign relink without writes',
+        async () => {
+          await seedSecondCharacter()
+          await rejectedWithoutWrites(lab.db, () => relink(lab.db, T, secondCharacter, H), '40001')
+          await rejectedWithoutWrites(lab.db, () => relink(lab.db, T, H, foreignH), '40001')
         }
       )
 
