@@ -4,6 +4,7 @@ import { Suspense } from 'react'
 import { connection } from 'next/server'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { getChapterEntitySuggestions } from '@/lib/queries/chapter-entities'
 import { getCampaignAccess } from '@/lib/queries/access'
 import { getScenes } from '@/lib/queries/scenes'
 import { getSceneTokens } from '@/lib/queries/tokens'
@@ -40,13 +41,14 @@ export default async function SessionPage({
   } = await supabase.auth.getUser()
 
   // Главы — прямым запросом (нет lib/queries/chapters.ts)
-  const [chaptersRes, scenes] = await Promise.all([
+  const [chaptersRes, scenes, chapterEntities] = await Promise.all([
     supabase
       .from('chapters')
       .select('*')
       .eq('campaign_id', campaignId)
       .order('order_index', { ascending: true }),
     getScenes(campaignId),
+    getChapterEntitySuggestions(campaignId, isDm),
   ])
 
   const chapters = (chaptersRes.data ?? []) as Chapter[]
@@ -108,6 +110,7 @@ export default async function SessionPage({
             campaignId={campaignId}
             chapters={chapters}
             activeChapter={activeChapter}
+            entityMap={Object.fromEntries(chapterEntities.map(({ name, id }) => [name, id]))}
           />
         </Suspense>
       </div>

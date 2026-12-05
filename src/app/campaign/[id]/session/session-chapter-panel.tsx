@@ -2,20 +2,20 @@
 
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { BookOpen, ChevronDown, ExternalLink } from 'lucide-react'
 import { Dropdown } from '@/components/ui'
 import { useT } from '@/lib/i18n'
+import MarkdownPreview from '../chapters/[chapterId]/markdown-preview'
 import type { Chapter } from '@/lib/types'
 
 interface Props {
   campaignId: string
   chapters: Chapter[]
   activeChapter: Chapter | null
+  entityMap: Record<string, string>
 }
 
-export function SessionChapterPanel({ campaignId, chapters, activeChapter }: Props) {
+export function SessionChapterPanel({ campaignId, chapters, activeChapter, entityMap }: Props) {
   const t = useT()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -61,21 +61,13 @@ export function SessionChapterPanel({ campaignId, chapters, activeChapter }: Pro
 
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {activeChapter?.content_md?.trim() ? (
-          <div className="prose text-sm [overflow-wrap:anywhere] [&_table]:block [&_table]:overflow-x-auto">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              skipHtml
-              components={{
-                a: ({ href, children }) => (
-                  <a href={href} target="_blank" rel="noopener noreferrer">
-                    {children}
-                  </a>
-                ),
-              }}
-            >
-              {activeChapter.content_md}
-            </ReactMarkdown>
-          </div>
+          <MarkdownPreview
+            content={activeChapter.content_md}
+            campaignId={campaignId}
+            entityMap={entityMap}
+            openEntityInNewTab
+            className="text-sm [overflow-wrap:anywhere] [&_table]:block [&_table]:overflow-x-auto"
+          />
         ) : (
           <p className="text-sm text-[var(--text-muted)]">
             {t(activeChapter ? 'session.emptyChapter' : 'session.selectChapter')}
