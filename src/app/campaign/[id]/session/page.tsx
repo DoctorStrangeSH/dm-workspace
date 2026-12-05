@@ -22,7 +22,7 @@ export default async function SessionPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ chapter?: string; scene?: string }>
+  searchParams: Promise<{ chapter?: string | string[]; scene?: string | string[] }>
 }) {
   await connection()
 
@@ -51,13 +51,13 @@ export default async function SessionPage({
 
   const chapters = (chaptersRes.data ?? []) as Chapter[]
 
-  const activeChapterId = chapterParam ?? chapters[0]?.id ?? null
-  const activeSceneId = sceneParam ?? scenes.find((s) => s.is_active)?.id ?? scenes[0]?.id ?? null
-
-  const activeChapter = activeChapterId
-    ? (chapters.find((c) => c.id === activeChapterId) ?? null)
-    : null
-  const activeScene = activeSceneId ? (scenes.find((s) => s.id === activeSceneId) ?? null) : null
+  const activeChapter =
+    chapters.find((chapter) => chapter.id === chapterParam) ?? chapters[0] ?? null
+  const activeScene =
+    scenes.find((scene) => scene.id === sceneParam) ??
+    scenes.find((scene) => scene.is_active) ??
+    scenes[0] ??
+    null
 
   let sceneTokens: Awaited<ReturnType<typeof getSceneTokens>> = []
   let sceneCharacters: Character[] = []
