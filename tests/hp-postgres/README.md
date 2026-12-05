@@ -81,3 +81,27 @@ Next: design and separately test a coordinated writer protocol, including
 null-safe validation, authorization/revalidation, character-first locking,
 all siblings, direct writers and link-set changes. Keep these reproductions
 as historical baseline tests; replacement tests must assert safe outcomes.
+
+## Opt-in linked-damage experiment
+
+After installing the fixture dependencies above, run:
+
+```sh
+npm test --prefix tests/hp-postgres -- --candidate
+```
+
+The runner adds `coordinated-damage.sql` to a disposable cluster and writes a
+separate summary to `results/candidate.json`. The captured baseline and its
+report remain available through the default command.
+
+The experiment uses local administrative connections to check linked damage in
+a fixed set of tokens. PostgreSQL locks the character before locking sibling
+tokens in ID order. The tests observe actual overlap in both target orders,
+then check that two hits of 3 and 4 from 20 leave the character and both tokens
+at 13. They also check rejection of malformed HP, existing drift and
+cross-campaign links, and rollback of rows and local outbox events after a
+synthetic sibling-write failure. Application roles have no execute grant.
+
+The experiment covers damage to an existing linked token. Creating and
+relinking tokens, the other HP writers and authenticated DEV acceptance remain
+open in the [rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).

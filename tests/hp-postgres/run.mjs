@@ -12,10 +12,14 @@ import { prepareBundledLinux } from './prepare-binaries.mjs'
 for (const key of Object.keys(process.env))
   if (key.toUpperCase().startsWith('PG')) delete process.env[key]
 
+const args = process.argv.slice(2)
+const runCandidate = args[0] === '--candidate'
+if (runCandidate) args.shift()
+
 let binDir
-if (process.argv.length === 4 && process.argv[2] === '--bin-dir') {
-  binDir = path.resolve(process.argv[3])
-} else if (process.argv.length === 2) {
+if (args.length === 2 && args[0] === '--bin-dir') {
+  binDir = path.resolve(args[1])
+} else if (args.length === 0) {
   if (!['win32', 'linux'].includes(process.platform) || process.arch !== 'x64')
     throw new Error('Pass --bin-dir with PostgreSQL 17 binaries on this platform')
   const binaries = await import(
@@ -24,7 +28,9 @@ if (process.argv.length === 4 && process.argv[2] === '--bin-dir') {
   binDir = path.dirname(binaries.postgres)
   if (process.platform === 'linux') await prepareBundledLinux(path.resolve(binDir, '../..'))
 } else {
-  throw new Error('Only --bin-dir PATH is accepted; database URLs/hosts are not supported')
+  throw new Error(
+    'Only --candidate and --bin-dir PATH are accepted; database URLs/hosts are not supported'
+  )
 }
 
 const fixture = await readFile(new URL('./fixture.sql', import.meta.url))
@@ -536,15 +542,101 @@ try {
       )
     }
   )
+  if (runCandidate) {
+    const candidateSql = await readFile(
+      new URL('./coordinated-damage.sql', import.meta.url),
+      'utf8'
+    )
+    await lab.db.query(candidateSql)
+    const damage = (client, token = T, amount = 3) =>
+      client.query('SELECT hp_lab.coordinated_linked_damage($1,$2) AS hp', [token, amount])
+
+    await test('candidate linked damage in the local PostgreSQL fixture', async (t) => {
+      await scenario(t, 'candidate is unavailable to application roles', async () => {
+        for (const role of ['authenticated', 'anon', 'service_role']) {
+          const client = await actor(U.owner, role)
+          await rejectedWithoutWrites(client, () => damage(client), '42501')
+        }
+      })
+
+      for (const [first, other] of [
+        [T, T2],
+        [T2, T],
+      ]) {
+        await scenario(
+          t,
+          `candidate serializes damage across siblings (first: ${first === T ? 'target' : 'sibling'})`,
+          async () => {
+            const a = await lab.connect('hp-lab-candidate-first')
+            const b = await lab.connect('hp-lab-candidate-second')
+            const ids = await blockedBy(b, a)
+            await a.query('BEGIN')
+            try {
+              assert.equal((await damage(a, first, 3)).rows[0].hp, 17)
+              const second = pending(damage(b, other, 4))
+              await waitForBlock(ids)
+              await a.query('COMMIT')
+              const result = await second
+              assert.ifError(result.error)
+              assert.equal(result.value.rows[0].hp, 13)
+              assert.deepEqual(await state(), {
+                hp: { ...initial, hp: { current: 13, max: 20 } },
+                tokens: [13, 13],
+              })
+            } finally {
+              await a.query('ROLLBACK')
+            }
+          }
+        )
+      }
+
+      await scenario(t, 'candidate rejects an incomplete character HP object', async () => {
+        await reset({ ...initial, hp: { max: 20 } })
+        await rejectedWithoutWrites(lab.db, () => damage(lab.db), '22023')
+      })
+
+      await scenario(t, 'candidate rejects an already drifted sibling', async () => {
+        await lab.db.query('UPDATE public.tokens SET hp_current=18 WHERE id=$1', [T2])
+        await rejectedWithoutWrites(lab.db, () => damage(lab.db), '40001')
+      })
+
+      await scenario(t, 'candidate rejects a linked token from another campaign', async () => {
+        await lab.db.query(
+          "INSERT INTO public.tokens(id,scene_id,campaign_id,character_id,name,hp_current,hp_max) VALUES ($1,$2,$3,$4,'foreign sibling',20,20)",
+          [T3, foreignS, foreignC, H]
+        )
+        await rejectedWithoutWrites(lab.db, () => damage(lab.db), '40001')
+      })
+
+      await scenario(t, 'candidate rolls back when a sibling update fails', async () => {
+        await lab.db.query(`
+          CREATE FUNCTION hp_lab.fail_candidate_sibling() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF OLD.id = '${T2}'::uuid THEN RAISE EXCEPTION 'Synthetic sibling failure'; END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER fail_candidate_sibling BEFORE UPDATE ON public.tokens
+          FOR EACH ROW EXECUTE FUNCTION hp_lab.fail_candidate_sibling();
+        `)
+        try {
+          await rejectedWithoutWrites(lab.db, () => damage(lab.db), 'P0001')
+        } finally {
+          await lab.db.query(
+            'DROP TRIGGER fail_candidate_sibling ON public.tokens; DROP FUNCTION hp_lab.fail_candidate_sibling()'
+          )
+        }
+      })
+    })
+  }
 } finally {
   await lab.stop()
   const dir = new URL('./results/', import.meta.url)
   await mkdir(dir, { recursive: true })
   await writeFile(
-    new URL('latest.json', dir),
+    new URL(runCandidate ? 'candidate.json' : 'latest.json', dir),
     JSON.stringify(
       {
-        captured_baseline_only: true,
+        captured_baseline_only: !runCandidate,
         runtime: lab.version,
         captured_runtime: provenance.source_server,
         fixture_sha256: provenance.fixture_sha256,
@@ -558,5 +650,7 @@ try {
     ) + '\n'
   )
   console.log(`Local cluster stopped. Synthetic data/logs retained at ${lab.directory}`)
-  console.log(`Report: ${fileURLToPath(new URL('latest.json', dir))}`)
+  console.log(
+    `Report: ${fileURLToPath(new URL(runCandidate ? 'candidate.json' : 'latest.json', dir))}`
+  )
 }
