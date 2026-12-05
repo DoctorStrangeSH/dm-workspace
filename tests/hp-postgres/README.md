@@ -94,13 +94,18 @@ The runner adds `coordinated-damage.sql` to a disposable cluster and writes a
 separate summary to `results/candidate.json`. The captured baseline and its
 report remain available through the default command.
 
-The experiment uses local administrative connections to check damage,
+The experiment uses local administrative connections to change linked HP and check
 creation, relinking, unlinking and explicit deletion of tokens. PostgreSQL locks the character before locking
 sibling tokens in ID order. The tests observe actual overlap in both target orders,
 then check that two hits of 3 and 4 from 20 leave the character and both tokens
 at 13. They also check rejection of malformed HP, existing drift and
 cross-campaign links, and rollback of rows and local outbox events after a
 synthetic sibling-write failure. Application roles have no execute grant.
+
+Healing uses the HP read under the character lock and stops at maximum HP.
+The experiment checks two overlapping orders with damage across different tokens.
+Manual HP requires the editor's expected current value. A stale update returns
+a conflict and leaves the damage and its outbox events intact.
 
 Creation reads current and maximum HP after acquiring the same locks. Tests
 cover a first token, then creation and damage in both orders with actual lock

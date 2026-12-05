@@ -75,7 +75,9 @@ BEGIN
 END
 $function$;
 
-CREATE FUNCTION hp_lab.coordinated_linked_damage(target_id uuid, amount integer)
+CREATE FUNCTION hp_lab.coordinated_linked_hp(
+  target_id uuid, amount integer, mode text, expected_hp integer DEFAULT NULL
+)
 RETURNS integer
 LANGUAGE plpgsql
 SET search_path TO ''
@@ -87,8 +89,11 @@ DECLARE
   next_hp integer;
   changed integer;
 BEGIN
-  IF target_id IS NULL OR amount IS NULL OR amount < 0 OR amount > 1000000 THEN
-    RAISE EXCEPTION 'Invalid damage request' USING ERRCODE = '22023';
+  IF target_id IS NULL OR amount IS NULL OR amount < 0 OR amount > 1000000
+     OR mode IS NULL OR mode NOT IN ('damage', 'heal', 'set')
+     OR (mode = 'set' AND expected_hp IS NULL)
+     OR (expected_hp IS NOT NULL AND expected_hp < 0) THEN
+    RAISE EXCEPTION 'Invalid HP request' USING ERRCODE = '22023';
   END IF;
 
   SELECT token.character_id, token.campaign_id
@@ -107,7 +112,18 @@ BEGIN
     RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
   END IF;
 
-  next_hp := greatest(0, locked_hp.current_hp - amount);
+  IF expected_hp > locked_hp.max_hp THEN
+    RAISE EXCEPTION 'Expected HP exceeds maximum' USING ERRCODE = '22023';
+  END IF;
+  IF expected_hp IS NOT NULL AND expected_hp <> locked_hp.current_hp THEN
+    RAISE EXCEPTION 'HP changed; retry' USING ERRCODE = '40001';
+  END IF;
+
+  next_hp := CASE mode
+    WHEN 'damage' THEN greatest(0, locked_hp.current_hp - amount)
+    WHEN 'heal' THEN least(locked_hp.max_hp, locked_hp.current_hp::bigint + amount)::integer
+    WHEN 'set' THEN least(locked_hp.max_hp, amount)
+  END;
   UPDATE public.characters
   SET data_json = jsonb_set(data_json, '{hp,current}', to_jsonb(next_hp), false)
   WHERE id = character_id_before AND campaign_id = campaign_id_before;
@@ -282,5 +298,5 @@ REVOKE ALL ON FUNCTION hp_lab.coordinated_remove_token_link(uuid, uuid, boolean)
 REVOKE ALL ON FUNCTION hp_lab.coordinated_relink_token(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.lock_linked_hp(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_token(uuid, uuid, uuid) FROM PUBLIC;
-REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_damage(uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hp_lab.coordinated_linked_hp(uuid, integer, text, integer) FROM PUBLIC;
 COMMIT;

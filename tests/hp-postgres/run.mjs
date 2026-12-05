@@ -548,8 +548,14 @@ try {
       'utf8'
     )
     await lab.db.query(candidateSql)
-    const damage = (client, token = T, amount = 3) =>
-      client.query('SELECT hp_lab.coordinated_linked_damage($1,$2) AS hp', [token, amount])
+    const changeHp = (client, token, amount, mode, expectedHp = null) =>
+      client.query('SELECT hp_lab.coordinated_linked_hp($1,$2,$3,$4) AS hp', [
+        token,
+        amount,
+        mode,
+        expectedHp,
+      ])
+    const damage = (client, token = T, amount = 3) => changeHp(client, token, amount, 'damage')
 
     const createLinkedToken = (client, scene = S2, character = H) =>
       client.query('SELECT hp_lab.coordinated_linked_token($1,$2,$3) AS hp', [T3, scene, character])
@@ -606,6 +612,8 @@ try {
         for (const role of ['authenticated', 'anon', 'service_role']) {
           const client = await actor(U.owner, role)
           await rejectedWithoutWrites(client, () => damage(client), '42501')
+          await rejectedWithoutWrites(client, () => changeHp(client, T, 5, 'heal'), '42501')
+          await rejectedWithoutWrites(client, () => changeHp(client, T, 14, 'set', 20), '42501')
           await rejectedWithoutWrites(client, () => createLinkedToken(client), '42501')
           await rejectedWithoutWrites(client, () => relink(client), '42501')
           await rejectedWithoutWrites(client, () => removeTokenLink(client, false), '42501')
@@ -648,6 +656,88 @@ try {
           }
         )
       }
+
+      for (const [firstMode, secondMode, finalHp] of [
+        ['damage', 'heal', 20],
+        ['heal', 'damage', 17],
+        ['set', 'damage', 11],
+        ['damage', 'set', 17],
+      ]) {
+        await scenario(
+          t,
+          `candidate orders ${firstMode} before ${secondMode} across linked tokens`,
+          async () => {
+            const a = await lab.connect('hp-lab-hp-first')
+            const b = await lab.connect('hp-lab-hp-second')
+            const ids = await blockedBy(b, a)
+            const amounts = { damage: 3, heal: 5, set: 14 }
+            const afterFirst = { damage: 17, heal: 20, set: 14 }[firstMode]
+            await a.query('BEGIN')
+            try {
+              const first = await changeHp(
+                a,
+                T,
+                amounts[firstMode],
+                firstMode,
+                firstMode === 'set' ? 20 : null
+              )
+              assert.equal(first.rows[0].hp, afterFirst)
+              const second = pending(
+                changeHp(b, T2, amounts[secondMode], secondMode, secondMode === 'set' ? 20 : null)
+              )
+              await waitForBlock(ids)
+              const beforeCommit = await snapshot()
+              await a.query('COMMIT')
+              const outcome = await second
+              if (secondMode === 'set') {
+                assert.equal(outcome.error?.code, '40001')
+                assert.equal((await snapshot()).outbox.length, beforeCommit.outbox.length + 2)
+              } else {
+                assert.ifError(outcome.error)
+                assert.equal(outcome.value.rows[0].hp, finalHp)
+              }
+              assert.deepEqual(await state(), {
+                hp: { ...initial, hp: { current: finalHp, max: 20 } },
+                tokens: [finalHp, finalHp],
+              })
+            } finally {
+              await a.query('ROLLBACK')
+            }
+          }
+        )
+      }
+
+      await scenario(
+        t,
+        'candidate clamps healing and manual HP at maximum without integer overflow',
+        async () => {
+          const max = 2147483647
+          await reset({ ...initial, hp: { current: max - 1, max } })
+          await lab.db.query(
+            'UPDATE public.tokens SET hp_current=$1, hp_max=$2 WHERE character_id=$3',
+            [max - 1, max, H]
+          )
+          assert.equal((await changeHp(lab.db, T, 5, 'heal')).rows[0].hp, max)
+          assert.deepEqual(await state(), {
+            hp: { ...initial, hp: { current: max, max } },
+            tokens: [max, max],
+          })
+          await reset()
+          assert.equal((await changeHp(lab.db, T, 30, 'set', 20)).rows[0].hp, 20)
+          assert.deepEqual(await state(), { hp: initial, tokens: [20, 20] })
+        }
+      )
+
+      await scenario(
+        t,
+        'candidate rejects invalid manual HP requests without changes',
+        async () => {
+          await rejectedWithoutWrites(lab.db, () => changeHp(lab.db, T, 14, 'set'), '22023')
+          await rejectedWithoutWrites(lab.db, () => changeHp(lab.db, T, 14, 'set', 21), '22023')
+          await rejectedWithoutWrites(lab.db, () => changeHp(lab.db, T, -1, 'heal'), '22023')
+          await rejectedWithoutWrites(lab.db, () => changeHp(lab.db, T, 14, 'unknown'), '22023')
+        }
+      )
 
       for (const createFirst of [false, true]) {
         await scenario(
