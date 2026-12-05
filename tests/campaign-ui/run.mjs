@@ -2752,6 +2752,53 @@ try {
   )
 
   await scenario(
+    'quick scene note keeps map zoom and retries a lost reply with the same note id',
+    { mobile: true, url: '/?screen=map-session' },
+    async (page) => {
+      await page.getByRole('button', { name: 'Увеличить масштаб карты', exact: true }).click()
+      const zoom = page.getByRole('button', { name: 'Показать карту в масштабе 100%' })
+      const before = await zoom.textContent()
+      const trigger = page.getByRole('button', { name: 'Быстрая заметка' })
+      const dialog = page.getByRole('dialog', { name: 'Быстрая заметка' })
+      const field = dialog.getByRole('textbox', { name: 'Текст заметки' })
+      await trigger.click()
+      await expect(field).toBeFocused()
+      await field.fill('Лоцман обещала провести отряд')
+      await dialog.getByRole('button', { name: 'Закрыть' }).click()
+      await expect(trigger).toBeFocused()
+      await trigger.click()
+      await expect(field).toHaveValue('Лоцман обещала провести отряд')
+      await page.evaluate(() => {
+        window.__uiLab.loseSceneNoteResponse = true
+      })
+      await field.press('Control+Enter')
+      await expect(dialog.getByRole('alert')).toContainText('Сохранение не подтверждено')
+      await expect(field).toHaveValue('Лоцман обещала провести отряд')
+      await page.evaluate(() => {
+        window.__uiLab.loseSceneNoteResponse = false
+      })
+      await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await expect(dialog).toBeHidden()
+      await expect(trigger).toBeFocused()
+      await expect(zoom).toHaveText(before)
+      const [first, retry] = await page.evaluate(() => window.__uiLab.sceneNotes)
+      expect(first).toEqual(retry)
+      await expect(page.getByRole('link', { name: 'Заметка сохранена · Открыть' })).toHaveAttribute(
+        'href',
+        `/campaign/test/entities/${first.noteId}`
+      )
+    }
+  )
+
+  await scenario(
+    'quick scene note is unavailable to players',
+    { url: '/?screen=map&role=player' },
+    async (page) => {
+      await expect(page.getByRole('button', { name: 'Быстрая заметка' })).toHaveCount(0)
+    }
+  )
+
+  await scenario(
     'map session embedding opens visible modal and keeps zoom when hidden',
     { url: '/?screen=map-session' },
     async (page) => {

@@ -37,11 +37,13 @@ export default async function ChapterPage({
 
   if (!isDm && !ch.is_visible_to_players) notFound()
 
-  const { data: allEntities } = await supabase
+  const entityQuery = supabase
     .from('entities')
     .select('id, name, type')
     .eq('campaign_id', campaignId)
     .order('name')
+  if (!isDm) entityQuery.eq('is_visible_to_players', true)
+  const { data: allEntities } = await entityQuery
 
   const entityMap: Record<string, string> = {}
   for (const e of allEntities ?? []) {

@@ -65,6 +65,62 @@ export async function createEntity(campaignId: string, formData: FormData) {
   return { success: true, entityId: data.id }
 }
 
+export async function createSceneNote(
+  campaignId: string,
+  sceneId: string,
+  noteId: string,
+  text: string
+) {
+  const { isDm } = await getCampaignAccess(campaignId)
+  if (!isDm) return { error: 'forbidden' as const }
+
+  const description = typeof text === 'string' ? text.trim() : ''
+  if (!description || description.length > 5000) return { error: 'text' as const }
+  if (typeof noteId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(noteId)) {
+    return { error: 'save' as const }
+  }
+
+  const supabase = await createClient()
+  const { data: scene, error: sceneError } = await supabase
+    .from('scenes')
+    .select('id')
+    .eq('campaign_id', campaignId)
+    .eq('id', sceneId)
+    .maybeSingle()
+  if (sceneError) return { error: 'save' as const }
+  if (!scene) return { error: 'scene' as const }
+
+  const title = Array.from(description.replace(/\s+/g, ' ')).slice(0, 70).join('')
+  const { error } = await supabase.from('entities').insert({
+    id: noteId,
+    campaign_id: campaignId,
+    type: 'note',
+    name: title,
+    description,
+    is_visible_to_players: false,
+    data_json: { scene_id: scene.id },
+  })
+
+  if (error?.code === '23505') {
+    // A previous attempt can commit before the browser receives its response.
+    // Confirm only an identical note and never update an existing row on retry.
+    const { data: existing, error: lookupError } = await supabase
+      .from('entities')
+      .select('description')
+      .eq('campaign_id', campaignId)
+      .eq('id', noteId)
+      .eq('type', 'note')
+      .eq('data_json->>scene_id', scene.id)
+      .maybeSingle()
+    if (lookupError || existing?.description !== description) return { error: 'save' as const }
+  } else if (error) {
+    return { error: 'save' as const }
+  }
+
+  revalidatePath(`/campaign/${campaignId}/entities`)
+  return { entityId: noteId }
+}
+
 export async function updateEntity(
   entityId: string,
   campaignId: string,
