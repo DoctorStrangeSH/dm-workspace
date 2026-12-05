@@ -89,6 +89,38 @@ BEGIN
 END
 $function$;
 
+CREATE FUNCTION hp_lab.apply_hp_value(
+  current_hp integer, max_hp integer, amount integer, mode text, expected_hp integer
+)
+RETURNS integer
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path TO ''
+AS $function$
+BEGIN
+  IF current_hp IS NULL OR max_hp IS NULL OR max_hp <= 0 OR current_hp < 0 OR current_hp > max_hp
+     OR amount IS NULL OR amount < 0 OR amount > 1000000
+     OR mode IS NULL OR mode NOT IN ('damage', 'heal', 'set')
+     OR (mode = 'set' AND expected_hp IS NULL)
+     OR (expected_hp IS NOT NULL AND expected_hp < 0) THEN
+    RAISE EXCEPTION 'Invalid HP request' USING ERRCODE = '22023';
+  END IF;
+
+  IF expected_hp > max_hp THEN
+    RAISE EXCEPTION 'Expected HP exceeds maximum' USING ERRCODE = '22023';
+  END IF;
+  IF expected_hp IS NOT NULL AND expected_hp <> current_hp THEN
+    RAISE EXCEPTION 'HP changed; retry' USING ERRCODE = '40001';
+  END IF;
+
+  RETURN CASE mode
+    WHEN 'damage' THEN greatest(0, current_hp - amount)
+    WHEN 'heal' THEN least(max_hp, current_hp::bigint + amount)::integer
+    WHEN 'set' THEN least(max_hp, amount)
+  END;
+END
+$function$;
+
 CREATE FUNCTION hp_lab.coordinated_linked_hp(
   target_id uuid, amount integer, mode text, expected_hp integer DEFAULT NULL
 )
@@ -103,11 +135,8 @@ DECLARE
   next_hp integer;
   changed integer;
 BEGIN
-  IF target_id IS NULL OR amount IS NULL OR amount < 0 OR amount > 1000000
-     OR mode IS NULL OR mode NOT IN ('damage', 'heal', 'set')
-     OR (mode = 'set' AND expected_hp IS NULL)
-     OR (expected_hp IS NOT NULL AND expected_hp < 0) THEN
-    RAISE EXCEPTION 'Invalid HP request' USING ERRCODE = '22023';
+  IF target_id IS NULL THEN
+    RAISE EXCEPTION 'Invalid token target' USING ERRCODE = '22023';
   END IF;
 
   SELECT token.character_id, token.campaign_id
@@ -126,18 +155,7 @@ BEGIN
     RAISE EXCEPTION 'Target link changed' USING ERRCODE = '40001';
   END IF;
 
-  IF expected_hp > locked_hp.max_hp THEN
-    RAISE EXCEPTION 'Expected HP exceeds maximum' USING ERRCODE = '22023';
-  END IF;
-  IF expected_hp IS NOT NULL AND expected_hp <> locked_hp.current_hp THEN
-    RAISE EXCEPTION 'HP changed; retry' USING ERRCODE = '40001';
-  END IF;
-
-  next_hp := CASE mode
-    WHEN 'damage' THEN greatest(0, locked_hp.current_hp - amount)
-    WHEN 'heal' THEN least(locked_hp.max_hp, locked_hp.current_hp::bigint + amount)::integer
-    WHEN 'set' THEN least(locked_hp.max_hp, amount)
-  END;
+  next_hp := hp_lab.apply_hp_value(locked_hp.current_hp, locked_hp.max_hp, amount, mode, expected_hp);
   UPDATE public.characters
   SET data_json = jsonb_set(data_json, '{hp,current}', to_jsonb(next_hp), false)
   WHERE id = character_id_before AND campaign_id = campaign_id_before;
@@ -151,6 +169,40 @@ BEGIN
     RAISE EXCEPTION 'Linked token update incomplete' USING ERRCODE = '40001';
   END IF;
 
+  RETURN next_hp;
+END
+$function$;
+
+CREATE FUNCTION hp_lab.coordinated_standalone_hp(
+  target_id uuid, amount integer, mode text, expected_hp integer DEFAULT NULL
+)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $function$
+DECLARE
+  locked_token record;
+  next_hp integer;
+BEGIN
+  SELECT token.character_id, token.hp_current, token.hp_max
+  INTO locked_token
+  FROM public.tokens AS token
+  JOIN public.scenes AS scene ON scene.id = token.scene_id AND scene.campaign_id = token.campaign_id
+  WHERE token.id = target_id
+  FOR UPDATE OF token;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Token missing' USING ERRCODE = 'P0002';
+  END IF;
+  IF locked_token.character_id IS NOT NULL THEN
+    RAISE EXCEPTION 'Token has a character link' USING ERRCODE = '40001';
+  END IF;
+
+  next_hp := hp_lab.apply_hp_value(locked_token.hp_current, locked_token.hp_max, amount, mode, expected_hp);
+  UPDATE public.tokens SET hp_current = next_hp WHERE id = target_id AND character_id IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Standalone token update incomplete' USING ERRCODE = '40001';
+  END IF;
   RETURN next_hp;
 END
 $function$;
@@ -373,6 +425,8 @@ BEGIN
 END
 $function$;
 
+REVOKE ALL ON FUNCTION hp_lab.apply_hp_value(integer, integer, integer, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hp_lab.coordinated_standalone_hp(uuid, integer, text, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.read_hp_pair(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_character_save(uuid, uuid, jsonb, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_remove_token_link(uuid, uuid, boolean) FROM PUBLIC;

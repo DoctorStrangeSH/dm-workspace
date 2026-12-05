@@ -1,10 +1,15 @@
-name: Isolated HP PostgreSQL baseline
+name: Isolated HP PostgreSQL verification
 
 on:
   pull_request:
     paths:
       - tests/hp-postgres/**
       - .github/workflows/hp-local-postgres.yml
+      - src/lib/actions/characters.ts
+      - src/lib/dnd/**
+      - src/lib/types.ts
+      - package-lock.json
+      - tsconfig.json
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ concurrency:
 
 jobs:
   baseline:
-    name: Captured HP baseline in local PostgreSQL 17
+    name: HP baseline and coordinated writes in local PostgreSQL 17
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,16 +29,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: tests/hp-postgres/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tests/hp-postgres/package-lock.json
+      - name: Install application test dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install isolated test dependencies without lifecycle scripts
         run: npm ci --prefix tests/hp-postgres --ignore-scripts --no-audit --no-fund
-      - name: Create local cluster, reproduce captured behavior, stop cluster
-        run: npm test --prefix tests/hp-postgres
+      - name: Reproduce captured behavior and verify coordinated saves with application actions
+        run: npm test --prefix tests/hp-postgres -- --candidate --app-transitions
       - name: Retain synthetic test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hp-local-postgres-baseline
-          path: tests/hp-postgres/results/latest.json
+          name: hp-local-postgres-verification
+          path: tests/hp-postgres/results/candidate.json
           if-no-files-found: warn
           retention-days: 14

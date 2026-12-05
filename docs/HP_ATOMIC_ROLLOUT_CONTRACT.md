@@ -52,6 +52,22 @@ Use only disposable DEV campaign, scene, character and tokens, and two independe
 
 Tests must use independent real authenticated sessions and overlapping requests; sequential SQL or unit tests of string fragments do not satisfy this gate. Record fixture IDs and outcomes without logging JWTs or passwords.
 
+## Local verification and remaining delivery work
+
+The isolated suite runs the captured baseline, the coordinated SQL prototype
+and the real character actions through a local database adapter. The application
+scenarios cover long rest, level-up and a natural 20 death save in both
+transaction orders. The adapter supplies a synthetic identity and maps
+PostgreSQL conflicts to the existing character-save response.
+[Local run instructions](../tests/hp-postgres/README.md) · [PR #298](https://github.com/DoctorStrangeSH/dm-workspace/pull/298).
+
+| State | Work | Acceptance |
+| --- | --- | --- |
+| Verified locally | Coordinated HP and application transitions | Isolated baseline and candidate suites pass, including standalone token races and concurrent long rest, level-up and natural 20. |
+| Open | P-01 schema baseline and review of the DEV migration | Restore the complete schema from Git. Verify the production-shaped migration, grants, direct writer restrictions and rollback in an isolated database. |
+| Open | Authorized DEV cutover and application integration | Verify the installed function and ledger with a disposable fixture. Exercise two independently authenticated users, all callers and Realtime. |
+| Open | Release acceptance | Verify Preview, rollback and Production approval under the gates below. |
+
 ## Release gates
 
 - [ ] All HP writers inventoried against current `main`; no uncoordinated writer remains.

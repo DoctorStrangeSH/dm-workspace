@@ -133,6 +133,28 @@ Tests cover damage to a sibling in both transaction orders and verify that
 damage already waiting on the removed link returns a conflict. A removal
 request with a stale link preserves all rows and local outbox events.
 
+The standalone-token path uses the same HP arithmetic and a token-only lock.
+Its tests verify two concurrent hits, rejection of a stale set, and refusal
+to use this path on a token with a character link.
+
 Other HP writers, indirect deletions through foreign-key actions and
 authenticated DEV acceptance remain open in the
 [rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).
+
+## Application action scenarios
+
+To run the database scenarios together with the real character action code:
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm ci --prefix tests/hp-postgres --ignore-scripts --no-audit --no-fund
+npm test --prefix tests/hp-postgres -- --candidate --app-transitions
+```
+
+The harness bundles the actual long-rest, level-up and death-save actions.
+It substitutes the authentication, cache, log and database boundary, and routes
+the character CAS to the coordinated function in the disposable cluster.
+Two PostgreSQL connections overlap each action with damage or healing in both
+orders. The death-save case fixes the die at a natural 20. The tests verify HP
+on the sheet and both tokens, preserved notes, and action side effects.
+The PR workflow runs the combined suite and retains its synthetic report.

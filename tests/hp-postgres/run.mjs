@@ -15,6 +15,8 @@ for (const key of Object.keys(process.env))
 const args = process.argv.slice(2)
 const runCandidate = args[0] === '--candidate'
 if (runCandidate) args.shift()
+const runAppTransitions = runCandidate && args[0] === '--app-transitions'
+if (runAppTransitions) args.shift()
 
 let binDir
 if (args.length === 2 && args[0] === '--bin-dir') {
@@ -29,7 +31,7 @@ if (args.length === 2 && args[0] === '--bin-dir') {
   if (process.platform === 'linux') await prepareBundledLinux(path.resolve(binDir, '../..'))
 } else {
   throw new Error(
-    'Only --candidate and --bin-dir PATH are accepted; database URLs/hosts are not supported'
+    'Only --candidate, --candidate --app-transitions and --bin-dir PATH are accepted; database URLs/hosts are not supported'
   )
 }
 
@@ -169,6 +171,8 @@ async function scenario(t, name, body) {
     } catch (error) {
       results.push({ name, status: 'failed', code: error.code ?? null })
       throw error
+    } finally {
+      await lab.closeScenarioConnections()
     }
   })
 }
@@ -557,6 +561,13 @@ try {
       ])
     const damage = (client, token = T, amount = 3) => changeHp(client, token, amount, 'damage')
 
+    const standaloneHp = (client, token = T, amount = 3, mode = 'damage', expected = null) =>
+      client.query('SELECT hp_lab.coordinated_standalone_hp($1,$2,$3,$4) AS hp', [
+        token,
+        amount,
+        mode,
+        expected,
+      ])
     const saveCharacter = (client, expectedData, nextData) =>
       client.query('SELECT hp_lab.coordinated_character_save($1,$2,$3,$4)', [
         H,
@@ -619,6 +630,7 @@ try {
       await scenario(t, 'candidate is unavailable to application roles', async () => {
         for (const role of ['authenticated', 'anon', 'service_role']) {
           const client = await actor(U.owner, role)
+          await rejectedWithoutWrites(client, () => standaloneHp(client), '42501')
           await rejectedWithoutWrites(client, () => damage(client), '42501')
           await rejectedWithoutWrites(client, () => changeHp(client, T, 5, 'heal'), '42501')
           await rejectedWithoutWrites(client, () => changeHp(client, T, 14, 'set', 20), '42501')
@@ -860,6 +872,43 @@ try {
         assert.deepEqual(await state(), { hp: updated, tokens: [] })
         assert.deepEqual((await snapshot()).outbox, before.outbox)
       })
+
+      await scenario(
+        t,
+        'candidate serializes standalone token damage without changing character HP',
+        async () => {
+          await removeTokenLink(lab.db, false)
+          const a = await lab.connect('hp-lab-npc-first')
+          const b = await lab.connect('hp-lab-npc-second')
+          const ids = await blockedBy(b, a)
+          await a.query('BEGIN')
+          try {
+            assert.equal((await standaloneHp(a)).rows[0].hp, 17)
+            const second = pending(standaloneHp(b, T, 4))
+            await waitForBlock(ids)
+            await a.query('COMMIT')
+            const outcome = await second
+            assert.ifError(outcome.error)
+            assert.equal(outcome.value.rows[0].hp, 13)
+            assert.deepEqual(await state(), { hp: initial, tokens: [13, 20] })
+            await rejectedWithoutWrites(
+              lab.db,
+              () => standaloneHp(lab.db, T, 15, 'set', 20),
+              '40001'
+            )
+          } finally {
+            await a.query('ROLLBACK')
+          }
+        }
+      )
+
+      await scenario(
+        t,
+        'candidate standalone path refuses a linked token without writes',
+        async () => {
+          await rejectedWithoutWrites(lab.db, () => standaloneHp(lab.db), '40001')
+        }
+      )
 
       for (const createFirst of [false, true]) {
         await scenario(
@@ -1119,6 +1168,118 @@ try {
         }
       })
     })
+
+    if (runAppTransitions) {
+      const { characterActions } = await import('./character-actions.mjs')
+      await test('real character actions against the coordinated local save', async (t) => {
+        const transitions = [
+          {
+            action: 'longRest',
+            combat: 'damage',
+            startingHp: 12,
+            savedHp: 20,
+            afterCombat: 17,
+            max: 20,
+          },
+          {
+            action: 'levelUp',
+            combat: 'damage',
+            startingHp: 12,
+            savedHp: 26,
+            afterCombat: 23,
+            max: 26,
+            options: { hpMethod: 'average' },
+          },
+          {
+            action: 'rollDeathSave',
+            combat: 'heal',
+            startingHp: 0,
+            savedHp: 1,
+            afterCombat: 6,
+            max: 20,
+          },
+        ]
+        for (const transition of transitions) {
+          for (const actionFirst of [false, true]) {
+            await scenario(
+              t,
+              `${transition.action} and ${transition.combat} (character action first: ${actionFirst})`,
+              async () => {
+                const a = await lab.connect('hp-lab-action-first')
+                const b = await lab.connect('hp-lab-action-second')
+                const ids = await blockedBy(b, a)
+                const app = characterActions(actionFirst ? a : b, U.owner)
+                const data = {
+                  ...app.createEmptyCharacterData(),
+                  class: 'fighter',
+                  hp: { current: transition.startingHp, max: 20, temp: 4 },
+                  deathSaves: { successes: 1, failures: 1, stabilized: false },
+                  spellSlots: { 1: { current: 0, max: 2 } },
+                  notes: 'preserve action notes',
+                }
+                await reset(data)
+                await lab.db.query('UPDATE public.tokens SET hp_current=$1 WHERE character_id=$2', [
+                  transition.startingHp,
+                  H,
+                ])
+                const action = () => app[transition.action](H, C, transition.options)
+                const combat = (client) =>
+                  changeHp(client, T2, transition.combat === 'heal' ? 5 : 3, transition.combat)
+                await a.query('BEGIN')
+                try {
+                  const first = actionFirst ? await action() : await combat(a)
+                  if (actionFirst) {
+                    assert.equal(first.success, true)
+                    assert.equal(
+                      (await a.query('SELECT hp_current FROM public.tokens WHERE id=$1', [T]))
+                        .rows[0].hp_current,
+                      transition.savedHp
+                    )
+                  }
+                  const waiting = pending(actionFirst ? combat(b) : action())
+                  await waitForBlock(ids)
+                  await a.query('COMMIT')
+                  const second = await waiting
+                  assert.ifError(second.error)
+                  const final = await state()
+                  const finalHp = actionFirst ? transition.afterCombat : first.rows[0].hp
+                  assert.deepEqual(final.tokens, [finalHp, finalHp])
+                  assert.equal(final.hp.hp.current, finalHp)
+                  assert.equal(final.hp.hp.max, actionFirst ? transition.max : 20)
+                  assert.equal(final.hp.notes, data.notes)
+                  if (!actionFirst) {
+                    assert.match(second.value.error, /Персонаж изменился/)
+                    assert.deepEqual(final.hp, { ...data, hp: { ...data.hp, current: finalHp } })
+                    assert.deepEqual(app.effects, [])
+                  } else if (transition.action === 'longRest') {
+                    assert.equal(final.hp.hp.temp, 0)
+                    assert.deepEqual(final.hp.spellSlots, { 1: { current: 2, max: 2 } })
+                    assert.deepEqual(final.hp.deathSaves, {
+                      successes: 0,
+                      failures: 0,
+                      stabilized: false,
+                    })
+                  } else if (transition.action === 'levelUp') {
+                    assert.equal(first.hpGain, 6)
+                    assert.equal(final.hp.level, 2)
+                    assert.deepEqual(app.effects, ['log', 'revalidate'])
+                  } else {
+                    assert.equal(first.isNatural20, true)
+                    assert.deepEqual(final.hp.deathSaves, {
+                      successes: 0,
+                      failures: 0,
+                      stabilized: false,
+                    })
+                  }
+                } finally {
+                  await a.query('ROLLBACK')
+                }
+              }
+            )
+          }
+        }
+      })
+    }
   }
 } finally {
   await lab.stop()
@@ -1129,6 +1290,7 @@ try {
     JSON.stringify(
       {
         captured_baseline_only: !runCandidate,
+        app_transitions: runAppTransitions,
         runtime: lab.version,
         captured_runtime: provenance.source_server,
         fixture_sha256: provenance.fixture_sha256,
