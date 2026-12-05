@@ -6,7 +6,13 @@ import { useT } from '@/lib/i18n'
 import Token from './token'
 import TokenMenu from './token-menu'
 import { useRealtimeTokenOwners } from '@/lib/hooks/use-realtime-token-owners'
-import type { Scene, Token as TokenType, SceneWall, TokenOwnerWithProfile } from '@/lib/types'
+import type {
+  CampaignMemberSummary,
+  Scene,
+  Token as TokenType,
+  SceneWall,
+  TokenOwnerWithProfile,
+} from '@/lib/types'
 
 interface Props {
   scene: Scene
@@ -18,7 +24,7 @@ interface Props {
   currentUserId: string | null
   walls?: SceneWall[]
   initialTokenOwners?: TokenOwnerWithProfile[]
-  campaignMembers?: Array<{ user_id: string; username: string; display_name: string | null }>
+  campaignMembers?: CampaignMemberSummary[]
   onRefresh: () => void
 }
 

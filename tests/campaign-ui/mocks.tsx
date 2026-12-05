@@ -624,14 +624,6 @@ export function useRealtimeFog({
 }) {
   return initialFog
 }
-export function useRealtimeSummons({
-  initialRequests,
-}: {
-  initialRequests: import('../../src/lib/types').SummonRequestWithRequester[]
-}) {
-  return { requests: initialRequests }
-}
-
 export function useSearchParams() {
   return new URLSearchParams(location.search)
 }
