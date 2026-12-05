@@ -30,11 +30,13 @@ import CommandPaletteWrapper from '../../src/app/campaign/[id]/command-palette/c
 import DmScreen from '../../src/app/campaign/[id]/dm-screen/dm-screen'
 import ChatPanel from '../../src/app/campaign/[id]/chat/chat-panel'
 import { SessionModeLayout } from '../../src/app/campaign/[id]/session/session-mode-layout'
+import { SessionChapterPanel } from '../../src/app/campaign/[id]/session/session-chapter-panel'
 import { SessionChatPanel } from '../../src/app/campaign/[id]/session/session-chat-panel'
 import WizardStep1 from '../../src/app/campaign/[id]/characters/new/wizard-step-1'
 import CharacterSheet from '../../src/app/campaign/[id]/characters/[characterId]/character-sheet'
 import {
   createEmptyCharacterData,
+  type Chapter,
   type Character,
   type Entity,
   type SessionWithRsvp,
@@ -58,6 +60,18 @@ import EntityDataForm from '../../src/app/campaign/[id]/entities/[entityId]/enti
 const query = new URLSearchParams(location.search)
 document.cookie = `dm-lang=${query.get('lang') === 'en' ? 'en' : 'ru'}; path=/`
 document.documentElement.dataset.theme = query.get('theme') === 'light' ? 'light' : 'dark'
+
+const sessionChapter: Chapter = {
+  id: 'observatory',
+  campaign_id: 'test',
+  title: 'Обсерватория',
+  content_md:
+    '## У входа\n\n- Осмотреть **печать**\n- Открыть ворота\n\n[Квест](/campaign/test/entities/quest)',
+  order_index: 0,
+  is_visible_to_players: false,
+  created_at: '2026-10-29T07:00:00Z',
+  updated_at: '2026-10-29T07:00:00Z',
+}
 
 const hpFixtures: Record<string, unknown> = {
   missing: undefined,
@@ -629,11 +643,15 @@ function Fixture() {
               />
             ) : session ? (
               <SessionModeLayout campaignId="test" campaignName="Пепел и звёзды">
-                <div className="flex min-h-0 flex-col p-4" data-testid="chapter">
-                  Chapter content
+                <div className="flex min-h-0 flex-col" data-testid="chapter">
+                  <SessionChapterPanel
+                    campaignId="test"
+                    chapters={[sessionChapter]}
+                    activeChapter={sessionChapter}
+                  />
                 </div>
-                <div className="flex min-h-0 flex-col p-4" data-testid="scene">
-                  Scene content
+                <div className="flex min-h-0 flex-col overflow-auto" data-testid="scene">
+                  <BattleMapFixture isDm={isDm} />
                 </div>
                 <SessionChatPanel
                   campaignId="test"

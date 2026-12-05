@@ -1485,6 +1485,7 @@ export const en: Dictionary = {
   'characters.noSubclass': 'No subclass',
   'session.chapterTab': 'Chapter',
   'session.sceneTab': 'Map',
+  'session.focusMap': 'Focus on map',
   'chat.closeHint': 'Close (Esc)',
   'chat.messagePlaceholder': 'Message…',
   'chat.sendHint': 'Send (Enter)',

@@ -2,6 +2,8 @@
 
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { BookOpen, ChevronDown, ExternalLink } from 'lucide-react'
 import { Dropdown } from '@/components/ui'
 import { useT } from '@/lib/i18n'
@@ -58,12 +60,26 @@ export function SessionChapterPanel({ campaignId, chapters, activeChapter }: Pro
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-3">
-        {activeChapter ? (
-          <div className="text-sm whitespace-pre-wrap text-[var(--text-secondary)]">
-            {activeChapter.content_md || t('session.emptyChapter')}
+        {activeChapter?.content_md?.trim() ? (
+          <div className="prose text-sm [overflow-wrap:anywhere] [&_table]:block [&_table]:overflow-x-auto">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              skipHtml
+              components={{
+                a: ({ href, children }) => (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {children}
+                  </a>
+                ),
+              }}
+            >
+              {activeChapter.content_md}
+            </ReactMarkdown>
           </div>
         ) : (
-          <p className="text-sm text-[var(--text-muted)]">{t('session.selectChapter')}</p>
+          <p className="text-sm text-[var(--text-muted)]">
+            {t(activeChapter ? 'session.emptyChapter' : 'session.selectChapter')}
+          </p>
         )}
       </div>
     </div>
