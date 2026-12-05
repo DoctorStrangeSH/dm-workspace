@@ -557,6 +557,14 @@ try {
       ])
     const damage = (client, token = T, amount = 3) => changeHp(client, token, amount, 'damage')
 
+    const saveCharacter = (client, expectedData, nextData) =>
+      client.query('SELECT hp_lab.coordinated_character_save($1,$2,$3,$4)', [
+        H,
+        C,
+        expectedData,
+        nextData,
+      ])
+
     const createLinkedToken = (client, scene = S2, character = H) =>
       client.query('SELECT hp_lab.coordinated_linked_token($1,$2,$3) AS hp', [T3, scene, character])
 
@@ -614,6 +622,11 @@ try {
           await rejectedWithoutWrites(client, () => damage(client), '42501')
           await rejectedWithoutWrites(client, () => changeHp(client, T, 5, 'heal'), '42501')
           await rejectedWithoutWrites(client, () => changeHp(client, T, 14, 'set', 20), '42501')
+          await rejectedWithoutWrites(
+            client,
+            () => saveCharacter(client, initial, initial),
+            '42501'
+          )
           await rejectedWithoutWrites(client, () => createLinkedToken(client), '42501')
           await rejectedWithoutWrites(client, () => relink(client), '42501')
           await rejectedWithoutWrites(client, () => removeTokenLink(client, false), '42501')
@@ -738,6 +751,115 @@ try {
           await rejectedWithoutWrites(lab.db, () => changeHp(lab.db, T, 14, 'unknown'), '22023')
         }
       )
+
+      for (const saveFirst of [false, true]) {
+        await scenario(
+          t,
+          `candidate orders a character HP save and damage (save first: ${saveFirst})`,
+          async () => {
+            const updated = { ...initial, hp: { current: 12, max: 24, temp: 4 } }
+            const a = await lab.connect('hp-lab-sheet-first')
+            const b = await lab.connect('hp-lab-sheet-second')
+            const ids = await blockedBy(b, a)
+            await a.query('BEGIN')
+            try {
+              if (saveFirst) await saveCharacter(a, initial, updated)
+              else await damage(a)
+              const second = pending(saveFirst ? damage(b) : saveCharacter(b, initial, updated))
+              await waitForBlock(ids)
+              await a.query('COMMIT')
+              const outcome = await second
+              if (saveFirst) {
+                assert.ifError(outcome.error)
+                assert.equal(outcome.value.rows[0].hp, 9)
+              } else assert.equal(outcome.error?.code, '40001')
+
+              assert.deepEqual(
+                await state(),
+                saveFirst
+                  ? { hp: { ...updated, hp: { ...updated.hp, current: 9 } }, tokens: [9, 9] }
+                  : { hp: { ...initial, hp: { current: 17, max: 20 } }, tokens: [17, 17] }
+              )
+              const { tokens, outbox } = await snapshot()
+              assert.ok(tokens.every(({ hp_max }) => hp_max === (saveFirst ? 24 : 20)))
+              assert.equal(
+                outbox.filter(({ operation }) => operation === 'UPDATE').length,
+                saveFirst ? 4 : 2
+              )
+            } finally {
+              await a.query('ROLLBACK')
+            }
+          }
+        )
+      }
+
+      await scenario(t, 'candidate preserves a saved note when queued damage commits', async () => {
+        const a = await lab.connect('hp-lab-notes-first')
+        const b = await lab.connect('hp-lab-notes-second')
+        const ids = await blockedBy(b, a)
+        const updated = { ...initial, notes: 'edited note' }
+        const before = await snapshot()
+        await a.query('BEGIN')
+        try {
+          await saveCharacter(a, initial, updated)
+          const second = pending(damage(b))
+          await waitForBlock(ids)
+          await a.query('COMMIT')
+          const outcome = await second
+          assert.ifError(outcome.error)
+          assert.deepEqual(await state(), {
+            hp: { ...updated, hp: { current: 17, max: 20 } },
+            tokens: [17, 17],
+          })
+          assert.equal((await snapshot()).outbox.length, before.outbox.length + 2)
+        } finally {
+          await a.query('ROLLBACK')
+        }
+      })
+
+      await scenario(
+        t,
+        'candidate rejects an outdated note and accepts a refreshed save without token writes',
+        async () => {
+          await damage(lab.db)
+          await rejectedWithoutWrites(
+            lab.db,
+            () => saveCharacter(lab.db, initial, { ...initial, notes: 'revised' }),
+            '40001'
+          )
+          const latest = (await state()).hp
+          const before = await snapshot()
+          const updated = { ...latest, notes: 'revised' }
+          await saveCharacter(lab.db, latest, updated)
+          assert.deepEqual(await state(), { hp: updated, tokens: [17, 17] })
+          const after = await snapshot()
+          assert.deepEqual(after.tokens, before.tokens)
+          assert.deepEqual(after.outbox, before.outbox)
+        }
+      )
+
+      await scenario(t, 'candidate rejects malformed sheet HP without changes', async () => {
+        for (const hp of [
+          { current: 21, max: 20 },
+          { current: 10, max: 20, temp: null },
+          { current: 10, max: 20, temp: 2147483648 },
+        ]) {
+          await rejectedWithoutWrites(
+            lab.db,
+            () => saveCharacter(lab.db, initial, { ...initial, hp }),
+            '22023'
+          )
+        }
+      })
+
+      await scenario(t, 'candidate saves HP on a character without tokens', async () => {
+        await lab.db.query('DELETE FROM public.tokens WHERE character_id=$1', [H])
+        const before = await snapshot()
+        const updated = { ...initial, hp: { current: 21, max: 24 } }
+        await saveCharacter(lab.db, initial, updated)
+        assert.deepEqual(await state(), { hp: updated, tokens: [] })
+        assert.deepEqual((await snapshot()).outbox, before.outbox)
+      })
 
       for (const createFirst of [false, true]) {
         await scenario(
@@ -985,6 +1107,11 @@ try {
         `)
         try {
           await rejectedWithoutWrites(lab.db, () => damage(lab.db), 'P0001')
+          await rejectedWithoutWrites(
+            lab.db,
+            () => saveCharacter(lab.db, initial, { ...initial, hp: { current: 12, max: 24 } }),
+            'P0001'
+          )
         } finally {
           await lab.db.query(
             'DROP TRIGGER fail_candidate_sibling ON public.tokens; DROP FUNCTION hp_lab.fail_candidate_sibling()'

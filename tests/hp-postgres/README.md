@@ -107,6 +107,13 @@ The experiment checks two overlapping orders with damage across different tokens
 Manual HP requires the editor's expected current value. A stale update returns
 a conflict and leaves the damage and its outbox events intact.
 
+Character-sheet saves compare the expected full sheet with the locked row.
+A successful save updates both current and maximum HP on each linked token
+in one transaction. A note-only save leaves token rows and outbox untouched.
+The tests cover damage before and after a sheet save, a stale note save and
+retry, a sheet without tokens, and rollback if a sibling write fails.
+Temporary HP remains on the character sheet in this fixture.
+
 Creation reads current and maximum HP after acquiring the same locks. Tests
 cover a first token, then creation and damage in both orders with actual lock
 overlap. All three tokens and the character finish at 17 after a hit of 3 from

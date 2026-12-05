@@ -12,6 +12,34 @@ BEGIN
 END
 $guard$;
 
+CREATE FUNCTION hp_lab.read_hp_pair(character_hp jsonb)
+RETURNS TABLE (current_hp integer, max_hp integer)
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path TO ''
+AS $function$
+BEGIN
+  IF jsonb_typeof(character_hp) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(character_hp -> 'current') IS DISTINCT FROM 'number'
+     OR jsonb_typeof(character_hp -> 'max') IS DISTINCT FROM 'number'
+     OR (character_hp ->> 'current') !~ '^[0-9]{1,10}$'
+     OR (character_hp ->> 'max') !~ '^[0-9]{1,10}$'
+  THEN
+    RAISE EXCEPTION 'Invalid linked character HP' USING ERRCODE = '22023';
+  END IF;
+
+  IF (character_hp ->> 'current')::numeric > 2147483647
+     OR (character_hp ->> 'max')::numeric > 2147483647
+  THEN
+    RAISE EXCEPTION 'Linked character HP outside integer range' USING ERRCODE = '22023';
+  END IF;
+
+  current_hp := (character_hp ->> 'current')::integer;
+  max_hp := (character_hp ->> 'max')::integer;
+  RETURN NEXT;
+END
+$function$;
+
 CREATE FUNCTION hp_lab.lock_linked_hp(linked_character_id uuid, linked_campaign_id uuid)
 RETURNS TABLE (current_hp integer, max_hp integer, token_ids uuid[])
 LANGUAGE plpgsql
@@ -38,23 +66,9 @@ BEGIN
     FOR UPDATE
   );
 
-  IF jsonb_typeof(character_hp) IS DISTINCT FROM 'object'
-     OR jsonb_typeof(character_hp -> 'current') IS DISTINCT FROM 'number'
-     OR jsonb_typeof(character_hp -> 'max') IS DISTINCT FROM 'number'
-     OR (character_hp ->> 'current') !~ '^[0-9]{1,10}$'
-     OR (character_hp ->> 'max') !~ '^[0-9]{1,10}$'
-  THEN
-    RAISE EXCEPTION 'Invalid linked character HP' USING ERRCODE = '22023';
-  END IF;
+  SELECT hp.current_hp, hp.max_hp INTO STRICT current_hp, max_hp
+  FROM hp_lab.read_hp_pair(character_hp) AS hp;
 
-  IF (character_hp ->> 'current')::numeric > 2147483647
-     OR (character_hp ->> 'max')::numeric > 2147483647
-  THEN
-    RAISE EXCEPTION 'Linked character HP outside integer range' USING ERRCODE = '22023';
-  END IF;
-
-  current_hp := (character_hp ->> 'current')::integer;
-  max_hp := (character_hp ->> 'max')::integer;
   IF max_hp <= 0 OR current_hp > max_hp OR EXISTS (
     SELECT 1
     FROM public.tokens AS token
@@ -294,6 +308,73 @@ BEGIN
 END
 $function$;
 
+CREATE FUNCTION hp_lab.coordinated_character_save(
+  target_character_id uuid, target_campaign_id uuid, expected_data jsonb, next_data jsonb
+)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $function$
+DECLARE
+  locked_hp record;
+  next_hp record;
+  next_temp jsonb;
+  changed integer;
+BEGIN
+  IF target_character_id IS NULL OR target_campaign_id IS NULL
+     OR jsonb_typeof(expected_data) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(next_data) IS DISTINCT FROM 'object'
+     OR length(next_data::text) > 200000 THEN
+    RAISE EXCEPTION 'Invalid character save' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO STRICT locked_hp
+  FROM hp_lab.lock_linked_hp(target_character_id, target_campaign_id);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.characters
+    WHERE id = target_character_id AND campaign_id = target_campaign_id
+      AND data_json = expected_data
+  ) THEN
+    RAISE EXCEPTION 'Character changed; reload before saving' USING ERRCODE = '40001';
+  END IF;
+
+  SELECT * INTO STRICT next_hp FROM hp_lab.read_hp_pair(next_data -> 'hp');
+  IF next_hp.max_hp <= 0 OR next_hp.current_hp > next_hp.max_hp THEN
+    RAISE EXCEPTION 'Invalid character HP bounds' USING ERRCODE = '22023';
+  END IF;
+
+  next_temp := next_data #> '{hp,temp}';
+  IF next_temp IS NOT NULL THEN
+    IF jsonb_typeof(next_temp) IS DISTINCT FROM 'number' OR next_temp::text !~ '^[0-9]{1,10}$' THEN
+      RAISE EXCEPTION 'Invalid temporary HP' USING ERRCODE = '22023';
+    END IF;
+    IF next_temp::numeric > 2147483647 THEN
+      RAISE EXCEPTION 'Temporary HP outside integer range' USING ERRCODE = '22023';
+    END IF;
+  END IF;
+
+  UPDATE public.characters SET data_json = next_data
+  WHERE id = target_character_id AND campaign_id = target_campaign_id
+    AND data_json = expected_data;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Character save incomplete' USING ERRCODE = '40001';
+  END IF;
+
+  IF next_hp.current_hp <> locked_hp.current_hp OR next_hp.max_hp <> locked_hp.max_hp THEN
+    UPDATE public.tokens SET hp_current = next_hp.current_hp, hp_max = next_hp.max_hp
+    WHERE id = ANY(locked_hp.token_ids);
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed <> cardinality(locked_hp.token_ids) THEN
+      RAISE EXCEPTION 'Linked token update incomplete' USING ERRCODE = '40001';
+    END IF;
+  END IF;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION hp_lab.read_hp_pair(jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hp_lab.coordinated_character_save(uuid, uuid, jsonb, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_remove_token_link(uuid, uuid, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.coordinated_relink_token(uuid, uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hp_lab.lock_linked_hp(uuid, uuid) FROM PUBLIC;
