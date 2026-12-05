@@ -1604,6 +1604,7 @@ export const ru: Dictionary = {
   'commands.action.items': 'Открыть справочник предметов',
   'commands.action.dmScreen': 'Открыть панель ГМа',
 
+  'chapters.wikilink.missing': 'Сущность не найдена',
   'chapters.wikilink.create': 'Создать «{name}»',
   'chapters.wikilink.createDetail': 'Новая сущность',
   'chapters.wikilink.createInfo': '👤 Создать новую сущность с этим именем',
