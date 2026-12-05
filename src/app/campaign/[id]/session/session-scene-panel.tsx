@@ -15,6 +15,8 @@ import type {
   FogArea,
   SceneWall,
   TokenOwnerWithProfile,
+  SummonRequestWithRequester,
+  CampaignMemberSummary,
 } from '@/lib/types'
 
 interface Props {
@@ -28,6 +30,8 @@ interface Props {
   initialFog: FogArea[]
   initialWalls: SceneWall[]
   initialTokenOwners: TokenOwnerWithProfile[]
+  initialSummonRequests: SummonRequestWithRequester[]
+  campaignMembers: CampaignMemberSummary[]
   currentUserId: string | null
 }
 
@@ -42,6 +46,8 @@ export function SessionScenePanel({
   initialFog,
   initialWalls,
   initialTokenOwners,
+  initialSummonRequests,
+  campaignMembers,
   currentUserId,
 }: Props) {
   const t = useT()
@@ -98,9 +104,9 @@ export function SessionScenePanel({
             initiative={initiative}
             initialFog={initialFog}
             initialWalls={initialWalls}
-            initialSummonRequests={[]}
+            initialSummonRequests={initialSummonRequests}
             initialTokenOwners={initialTokenOwners}
-            campaignMembers={[]}
+            campaignMembers={campaignMembers}
             campaignId={campaignId}
             isDm={true}
             currentUserId={currentUserId}

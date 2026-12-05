@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import type { CampaignWithRole, CampaignRole } from '@/lib/types'
+import type { CampaignMemberSummary, CampaignWithRole, CampaignRole } from '@/lib/types'
 
 /**
  * CHANGES:
@@ -79,4 +79,23 @@ export async function getUserCampaigns(userId: string): Promise<{
   asPlayer.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
 
   return { asDm, asPlayer }
+}
+
+export async function getCampaignMemberSummaries(
+  campaignId: string
+): Promise<CampaignMemberSummary[]> {
+  const supabase = await createClient()
+  const { data } = await supabase
+    .from('campaign_members')
+    .select('user_id, profiles!campaign_members_user_id_fkey (username, display_name)')
+    .eq('campaign_id', campaignId)
+
+  return (data ?? []).map(({ user_id, profiles }) => {
+    const profile = Array.isArray(profiles) ? profiles[0] : profiles
+    return {
+      user_id,
+      username: profile?.username ?? '',
+      display_name: profile?.display_name ?? null,
+    }
+  })
 }

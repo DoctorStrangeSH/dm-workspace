@@ -21,7 +21,7 @@ export default function SummonRequestsPanel({ campaignId, sceneId, initialReques
   const router = useRouter()
   const toast = useToast()
   const [isPending, startTransition] = useTransition()
-  const { requests } = useRealtimeSummons({ campaignId, initialRequests })
+  const { requests, setRequests } = useRealtimeSummons({ campaignId, sceneId, initialRequests })
 
   if (requests.length === 0) return null
 
@@ -31,6 +31,7 @@ export default function SummonRequestsPanel({ campaignId, sceneId, initialReques
       if ('error' in res) {
         toast.error(res.error ?? t('common.error'))
       } else {
+        setRequests((current) => current.filter((request) => request.id !== id))
         toast.success(t('summon.toast.approved'))
         router.refresh()
       }
@@ -43,6 +44,7 @@ export default function SummonRequestsPanel({ campaignId, sceneId, initialReques
       if ('error' in res) {
         toast.error(res.error ?? t('common.error'))
       } else {
+        setRequests((current) => current.filter((request) => request.id !== id))
         toast.success(t('summon.toast.rejected'))
         router.refresh()
       }
