@@ -82,7 +82,7 @@ null-safe validation, authorization/revalidation, character-first locking,
 all siblings, direct writers and link-set changes. Keep these reproductions
 as historical baseline tests; replacement tests must assert safe outcomes.
 
-## Opt-in linked-damage experiment
+## Opt-in linked damage and creation experiment
 
 After installing the fixture dependencies above, run:
 
@@ -94,14 +94,19 @@ The runner adds `coordinated-damage.sql` to a disposable cluster and writes a
 separate summary to `results/candidate.json`. The captured baseline and its
 report remain available through the default command.
 
-The experiment uses local administrative connections to check linked damage in
-a fixed set of tokens. PostgreSQL locks the character before locking sibling
-tokens in ID order. The tests observe actual overlap in both target orders,
+The experiment uses local administrative connections to check damage and
+creation of linked tokens. PostgreSQL locks the character before locking
+sibling tokens in ID order. The tests observe actual overlap in both target orders,
 then check that two hits of 3 and 4 from 20 leave the character and both tokens
 at 13. They also check rejection of malformed HP, existing drift and
 cross-campaign links, and rollback of rows and local outbox events after a
 synthetic sibling-write failure. Application roles have no execute grant.
 
-The experiment covers damage to an existing linked token. Creating and
-relinking tokens, the other HP writers and authenticated DEV acceptance remain
-open in the [rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).
+Creation reads current and maximum HP after acquiring the same locks. Tests
+cover a first token, then creation and damage in both orders with actual lock
+overlap. All three tokens and the character finish at 17 after a hit of 3 from
+20. Invalid campaign links and pre-existing drift abort creation before a row or
+outbox event is written.
+
+Relinking, uncoordinated writers and authenticated DEV acceptance remain open
+in the [rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).

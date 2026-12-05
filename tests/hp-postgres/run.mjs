@@ -551,11 +551,20 @@ try {
     const damage = (client, token = T, amount = 3) =>
       client.query('SELECT hp_lab.coordinated_linked_damage($1,$2) AS hp', [token, amount])
 
-    await test('candidate linked damage in the local PostgreSQL fixture', async (t) => {
+    const createLinkedToken = (client, scene = S2, character = H) =>
+      client.query('SELECT hp_lab.coordinated_linked_token($1,$2,$3) AS hp', [T3, scene, character])
+
+    await test('candidate linked damage and creation in the local PostgreSQL fixture', async (t) => {
       await scenario(t, 'candidate is unavailable to application roles', async () => {
         for (const role of ['authenticated', 'anon', 'service_role']) {
           const client = await actor(U.owner, role)
           await rejectedWithoutWrites(client, () => damage(client), '42501')
+          await rejectedWithoutWrites(client, () => createLinkedToken(client), '42501')
+          await rejectedWithoutWrites(
+            client,
+            () => client.query('SELECT * FROM hp_lab.lock_linked_hp($1,$2)', [H, C]),
+            '42501'
+          )
         }
       })
 
@@ -589,6 +598,72 @@ try {
           }
         )
       }
+
+      for (const createFirst of [false, true]) {
+        await scenario(
+          t,
+          `candidate serializes damage and token creation (first: ${createFirst ? 'creation' : 'damage'})`,
+          async () => {
+            const a = await lab.connect('hp-lab-candidate-first')
+            const b = await lab.connect('hp-lab-candidate-second')
+            const ids = await blockedBy(b, a)
+            await a.query('BEGIN')
+            try {
+              const first = createFirst ? await createLinkedToken(a) : await damage(a)
+              assert.equal(first.rows[0].hp, createFirst ? 20 : 17)
+              const second = pending(createFirst ? damage(b) : createLinkedToken(b))
+              await waitForBlock(ids)
+              await a.query('COMMIT')
+              const result = await second
+              assert.ifError(result.error)
+              assert.equal(result.value.rows[0].hp, 17)
+              assert.deepEqual(await state(), {
+                hp: { ...initial, hp: { current: 17, max: 20 } },
+                tokens: [17, 17, 17],
+              })
+              assert.ok((await snapshot()).tokens.every((token) => token.hp_max === 20))
+            } finally {
+              await a.query('ROLLBACK')
+            }
+          }
+        )
+      }
+
+      await scenario(
+        t,
+        'candidate creates a first token with the character current and maximum HP',
+        async () => {
+          await reset({ ...initial, hp: { current: 12, max: 24 } })
+          await lab.db.query('DELETE FROM public.tokens WHERE character_id=$1', [H])
+          assert.equal((await createLinkedToken(lab.db)).rows[0].hp, 12)
+          assert.deepEqual(
+            (await snapshot()).tokens.map(({ id, character_id, hp_current, hp_max }) => ({
+              id,
+              character_id,
+              hp_current,
+              hp_max,
+            })),
+            [{ id: T3, character_id: H, hp_current: 12, hp_max: 24 }]
+          )
+        }
+      )
+
+      await scenario(
+        t,
+        'candidate creation rejects a character from another campaign',
+        async () => {
+          await rejectedWithoutWrites(lab.db, () => createLinkedToken(lab.db, foreignS), '40001')
+        }
+      )
+
+      await scenario(
+        t,
+        'candidate creation rejects drift without inserting or broadcasting',
+        async () => {
+          await lab.db.query('UPDATE public.tokens SET hp_current=18 WHERE id=$1', [T2])
+          await rejectedWithoutWrites(lab.db, () => createLinkedToken(lab.db), '40001')
+        }
+      )
 
       await scenario(t, 'candidate rejects an incomplete character HP object', async () => {
         await reset({ ...initial, hp: { max: 20 } })
