@@ -57,6 +57,8 @@ export const lab = {
   characterActions: [] as { name: string; args: unknown[] }[],
   refreshes: 0,
   entityCreates: [] as { campaignId: string; type: string }[],
+  sceneNotes: [] as { campaignId: string; sceneId: string; noteId: string; text: string }[],
+  loseSceneNoteResponse: false,
   entityUpdates: [] as { entityId: string; campaignId: string; data: unknown; expected: unknown }[],
   entitySaveFails: false,
   entitySaveDeferred: false,
@@ -620,6 +622,17 @@ export async function joinCampaign(code: string) {
 export async function createEntity(campaignId: string, form: FormData) {
   lab.entityCreates.push({ campaignId, type: String(form.get('type')) })
   return { error: 'Synthetic save error' }
+}
+
+export async function createSceneNote(
+  campaignId: string,
+  sceneId: string,
+  noteId: string,
+  text: string
+) {
+  lab.sceneNotes.push({ campaignId, sceneId, noteId, text })
+  if (lab.loseSceneNoteResponse) throw Error('Synthetic response lost')
+  return { entityId: noteId }
 }
 
 export async function updateEntity(

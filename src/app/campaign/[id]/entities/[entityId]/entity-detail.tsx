@@ -2,7 +2,8 @@
 
 import { useState, useTransition, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Eye, EyeOff, Trash2 } from 'lucide-react'
+import Link from 'next/link'
+import { Eye, EyeOff, Map, Trash2 } from 'lucide-react'
 import { updateEntity, deleteEntity } from '@/lib/actions/entities'
 import { ENTITY_STYLES } from '@/lib/entity-ui'
 import { useAutosave } from '@/lib/hooks/use-autosave'
@@ -67,6 +68,7 @@ export default function EntityDetail({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   const style = ENTITY_STYLES[entity.type]
+  const sceneId = entity.type === 'note' ? entity.data_json?.scene_id : null
 
   const handleSave = useCallback(
     async (data: { name: string; description: string }) => {
@@ -185,6 +187,16 @@ export default function EntityDetail({
             campaignId={campaignId}
             defaultName={entity.name}
           />
+
+          {typeof sceneId === 'string' && sceneId && (
+            <Link
+              href={`/campaign/${campaignId}/scenes/${encodeURIComponent(sceneId)}`}
+              className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm text-[var(--accent-text)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+            >
+              <Map size={14} aria-hidden="true" />
+              {t('sceneNote.openScene')}
+            </Link>
+          )}
 
           <Button
             variant="danger"

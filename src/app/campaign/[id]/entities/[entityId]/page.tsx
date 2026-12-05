@@ -49,7 +49,7 @@ export default async function EntityPage({
     relations,
     entityTags,
     availableTags,
-    allEntitiesRes,
+    allEntities,
     locationPath,
     locationDescendants,
   ] = await Promise.all([
@@ -57,12 +57,17 @@ export default async function EntityPage({
     getEntityRelations(entityId),
     getEntityTags(entityId),
     getCampaignTags(campaignId),
-    supabase.from('entities').select('*').eq('campaign_id', campaignId).order('name'),
+    isDm
+      ? supabase
+          .from('entities')
+          .select('*')
+          .eq('campaign_id', campaignId)
+          .order('name')
+          .then(({ data }) => (data ?? []) as Entity[])
+      : Promise.resolve([]),
     isLocation ? getLocationPath(entityId) : Promise.resolve([]),
     isLocation ? getLocationDescendants(entityId) : Promise.resolve([]),
   ])
-
-  const allEntities = (allEntitiesRes.data ?? []) as Entity[]
 
   return (
     <div className="max-w-3xl">

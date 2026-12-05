@@ -39,6 +39,7 @@ import MyTurn from './my-turn'
 import CombatDrawer from './combat-drawer'
 import TurnTimeline from './turn-timeline'
 import SceneRoster from './scene-roster'
+import SceneQuickNote from './scene-quick-note'
 import { useRealtimeTokens } from '@/lib/hooks/use-realtime-tokens'
 import { useRealtimeInitiative } from '@/lib/hooks/use-realtime-initiative'
 import FogLayer from './fog-layer'
@@ -820,6 +821,7 @@ export default function SceneView({
               >
                 {t('scenes.grid.label')}
               </Button>
+              {isDm && <SceneQuickNote key={scene.id} campaignId={campaignId} sceneId={scene.id} />}
               {isDm && (
                 <Dropdown
                   trigger={

@@ -150,6 +150,9 @@ export async function spellAreaScenarios(scenario, expect, output) {
       })
       // Explicit Fit gives a bounded stage, then user zoom changes must not change geometry.
       await page.getByRole('button', { name: 'Вписать', exact: true }).click()
+      await expect(
+        page.getByRole('button', { name: 'Показать карту в масштабе 100%' })
+      ).not.toHaveText('100%')
       const layer = page.getByTestId('spell-area-layer')
       await viewport.scrollIntoViewIfNeeded()
       let bounds = await layer.boundingBox()
