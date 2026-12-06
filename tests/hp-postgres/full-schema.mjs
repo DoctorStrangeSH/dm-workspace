@@ -88,6 +88,18 @@ async function assertHp(value) {
   ])
 }
 
+async function hpBroadcasts() {
+  const { rows } = await pool.query(
+    `SELECT topic, (payload->'record'->>'hp_current')::int AS hp
+     FROM realtime.messages
+     WHERE topic = ANY($1::text[]) AND event = 'UPDATE'
+       AND payload->'record'->>'hp_current' IN ('6', '9', '10')
+     ORDER BY topic, hp`,
+    [scenes.map((scene) => 'tokens:' + scene)]
+  )
+  return rows
+}
+
 try {
   assert.deepEqual(
     (
@@ -236,6 +248,7 @@ try {
     }
     assert.equal(waiters, 2, 'Both authenticated RPC calls must overlap on the character lock')
     await assertHp(13)
+    assert.deepEqual(await hpBroadcasts(), [])
     await locker.query('COMMIT')
     const responses = await Promise.all(requests)
     const values = []
@@ -248,13 +261,49 @@ try {
     assert.equal(values[0], 6)
     assert.ok([9, 10].includes(values[1]))
     await assertHp(6)
+    assert.deepEqual(
+      await hpBroadcasts(),
+      scenes.flatMap((scene) => [6, values[1]].map((hp) => ({ topic: 'tokens:' + scene, hp })))
+    )
   } finally {
     await locker.query('ROLLBACK')
     locker.release()
     await Promise.allSettled(requests)
   }
+  await pool.query('DELETE FROM public.campaign_members WHERE campaign_id = $1 AND user_id = $2', [
+    campaign,
+    coowner.id,
+  ])
+  const removed = await apply(coowner, 1, 1)
+  assert.equal(removed.status, 403)
+  await assertHp(6)
+
+  const master = await createPlayer()
+  await pool.query("INSERT INTO public.campaigns(id,name,owner_id) VALUES ($1,'DM fixture',$2)", [
+    id(8),
+    master.id,
+  ])
+  await pool.query("INSERT INTO public.scenes(id,campaign_id,name) VALUES ($1,$2,'DM fixture')", [
+    id(9),
+    id(8),
+  ])
+  await pool.query(
+    `
+    INSERT INTO public.tokens(id,scene_id,campaign_id,name,hp_current,hp_max)
+    VALUES ($1,$2,$3,'Standalone fixture',8,12)
+  `,
+    [id(10), id(9), id(8)]
+  )
+  const masterResult = await apply(master, 0, 3, {
+    p_token_id: id(10),
+    p_scene_id: id(9),
+    p_mode: 'heal',
+  })
+  assert.equal(masterResult.status, 200)
+  assert.equal(await masterResult.json(), 11)
+  await assertHp(6)
   console.log(
-    'Authenticated HP RPC: two overlapping player requests, role and scene denials, stale edit protection'
+    'Authenticated HP RPC: two overlapping player requests, committed Realtime events, role and scene denials, stale edit protection, and standalone DM healing'
   )
 } finally {
   await pool.end()
