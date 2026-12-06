@@ -47,6 +47,27 @@ if ! grep -Fxq "  \"project_id\": \"$lab_id\"," "$lab_dir/supabase/config.jsonc"
   echo 'Unexpected disposable Supabase project ID' >&2
   exit 1
 fi
+# Other local projects and concurrent CI jobs can use the default Supabase ports.
+python3 - "$lab_dir/supabase/config.jsonc" <<'PY'
+import re
+import socket
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+
+config = Path(sys.argv[1])
+pattern = r'(?m)^([ \t]*"(?:port|shadow_port|inspector_port|smtp_port|pop3_port)"\s*:\s*)\d+'
+with ExitStack() as sockets:
+    def assign_port(match):
+        sock = sockets.enter_context(socket.socket())
+        sock.bind(("0.0.0.0", 0))
+        return match[1] + str(sock.getsockname()[1])
+
+    text, count = re.subn(pattern, assign_port, config.read_text())
+    if count < 3:
+        raise SystemExit("Cannot identify the disposable Supabase service ports")
+    config.write_text(text)
+PY
 if [[ "$1" == --git || "$1" == --git-baseline ]]; then
   mkdir -p "$lab_dir/supabase/migrations"
   cp -- "$baseline" "$lab_dir/supabase/migrations/"
