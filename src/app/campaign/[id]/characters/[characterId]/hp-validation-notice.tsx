@@ -1,16 +1,26 @@
 'use client'
 
 import { AlertTriangle, Download, RefreshCw } from 'lucide-react'
+import { useTransition, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
-import { Button } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 import { useToast } from '@/components/toast/toast-provider'
 import { useT } from '@/lib/i18n'
+import { repairCharacterHP } from '@/lib/actions/characters'
+import { MAX_CHARACTER_HP, readCharacterHP } from '@/lib/dnd/character-hp'
 import type { Character } from '@/lib/types'
 
-export default function HPValidationNotice({ character }: { character: Character }) {
+export default function HPValidationNotice({
+  character,
+  canEdit,
+}: {
+  character: Character
+  canEdit: boolean
+}) {
   const t = useT()
   const router = useRouter()
   const toast = useToast()
+  const [isPending, startTransition] = useTransition()
   const raw: unknown = character.data_json.hp
   const fields =
     raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
@@ -38,6 +48,46 @@ export default function HPValidationNotice({ character }: { character: Character
     } catch {
       toast.error(t('characters.hp.backupFailed'))
     }
+  }
+  const confirmedTemp = fields?.temp === undefined ? 0 : fields.temp
+  const tempDefault =
+    typeof confirmedTemp === 'number' &&
+    Number.isInteger(confirmedTemp) &&
+    confirmedTemp >= 0 &&
+    confirmedTemp <= MAX_CHARACTER_HP
+      ? confirmedTemp
+      : ''
+  const submitRepair = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (isPending) return
+    const data = new FormData(event.currentTarget)
+    const numberField = (key: string) => {
+      const value = data.get(key)
+      return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN
+    }
+    const hp = readCharacterHP({
+      current: numberField('current'),
+      max: numberField('max'),
+      temp: numberField('temp'),
+    })
+    if (!hp) {
+      toast.error(t('characters.hp.repairInvalid'))
+      return
+    }
+    startTransition(async () => {
+      const result = await repairCharacterHP(
+        character.id,
+        character.campaign_id,
+        character.updated_at,
+        hp
+      )
+      if ('error' in result) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(t('characters.hp.repairSaved'))
+      router.refresh()
+    })
   }
   return (
     <section
@@ -80,6 +130,43 @@ export default function HPValidationNotice({ character }: { character: Character
           ))}
         </dl>
       </details>
+      {canEdit && (
+        <form onSubmit={submitRepair} className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input
+              required
+              type="number"
+              step={1}
+              min={0}
+              max={MAX_CHARACTER_HP}
+              name="current"
+              label={t('characters.hp.current')}
+            />
+            <Input
+              required
+              type="number"
+              step={1}
+              min={1}
+              max={MAX_CHARACTER_HP}
+              name="max"
+              label={t('characters.hp.max')}
+            />
+            <Input
+              required
+              type="number"
+              step={1}
+              min={0}
+              max={MAX_CHARACTER_HP}
+              name="temp"
+              defaultValue={tempDefault}
+              label={t('characters.hp.temp')}
+            />
+          </div>
+          <Button type="submit" disabled={isPending}>
+            {t('characters.hp.repair')}
+          </Button>
+        </form>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           variant="secondary"

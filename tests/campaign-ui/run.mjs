@@ -995,6 +995,25 @@ try {
         await page.screenshot({
           path: path.join(output, (mobile ? 'mobile' : 'desktop') + '-hp-diagnosis.png'),
         })
+        const repair = page.getByRole('region', { name: 'HP требуют проверки' })
+        await expect(repair.getByLabel(/^Текущие HP/)).toHaveValue('')
+        await expect(repair.getByLabel(/^Максимальные HP/)).toHaveValue('')
+        await repair.getByLabel(/^Текущие HP/).fill('7')
+        await repair.getByLabel(/^Максимальные HP/).fill('10')
+        await repair.getByRole('button', { name: 'Сохранить проверенные HP' }).click()
+        await expect
+          .poll(() => page.evaluate(() => window.__uiLab.characterActions))
+          .toEqual([
+            {
+              name: 'repairCharacterHP',
+              args: [
+                before.id,
+                before.campaign_id,
+                before.updated_at,
+                { current: 7, max: 10, temp: 0 },
+              ],
+            },
+          ])
       }
     )
   }

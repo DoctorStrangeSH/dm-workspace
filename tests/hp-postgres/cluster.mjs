@@ -151,7 +151,12 @@ export async function startCluster(binDir) {
       path.join(dir, 'identity.json'),
       JSON.stringify({ database, port, version, data }, null, 2)
     )
-    return { db, connect, stop, database, version, directory: dir }
+    async function closeScenarioConnections() {
+      const finished = [...clients].filter((client) => client !== db)
+      await Promise.allSettled(finished.map((client) => client.end()))
+      for (const client of finished) clients.delete(client)
+    }
+    return { db, connect, closeScenarioConnections, stop, database, version, directory: dir }
   } catch (error) {
     await stop()
     error.message += ` (local cluster diagnostics: ${dir})`

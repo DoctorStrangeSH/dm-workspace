@@ -11,11 +11,12 @@ import {
   type CharacterInventoryItem,
 } from '@/lib/types'
 import { prepareLevelUp } from '@/lib/dnd/level-up'
-import { characterDataHasValidHP, characterHPPatch, INVALID_HP } from '@/lib/dnd/character-hp'
+import { characterDataHasValidHP, characterHPPatch, INVALID_HP, readCharacterHP } from '@/lib/dnd/character-hp'
 import { characterIdentityPatch } from '@/lib/dnd/character-identity-patch'
 import { isSubclassForClass, baseClassSlug, isCanonicalCharacterClass } from '@/lib/dnd/srd-class-utils'
 import { getSpellcastingAbility } from '@/lib/dnd/constants'
 import { logEvent } from './logs'
+import { coordinatedHPEnabled, isHPWriteConflict } from './coordinated-hp'
 
 // ============================================================
 // Типы результатов
@@ -162,16 +163,16 @@ export async function updateCharacter(
     if (Object.keys(safeUpdates).some((key) => key !== 'data_json')) {
       return { error: 'Изменения характеристик и остальных полей сохраняйте отдельно' }
     }
-    const { data: changed, error } = await supabase.rpc('update_character_data_cas', {
+    const { data: changed, error } = await supabase.rpc(characterSaveRPC(), {
       p_character_id: characterId,
       p_campaign_id: campaignId,
       p_expected: expected,
       p_next: safeUpdates.data_json,
     })
-    if (error) return { error: 'Не удалось сохранить данные персонажа' }
-    if (changed !== true) {
+    if (isHPWriteConflict(error?.code) || (!error && changed !== true)) {
       return { error: 'Данные персонажа изменились. Обновите страницу и повторите действие.' }
     }
+    if (error) return { error: 'Не удалось сохранить данные персонажа' }
     revalidatePath(`/campaign/${campaignId}/characters/${characterId}`)
     return { success: true }
   }
@@ -240,6 +241,7 @@ type AccessResult =
       user: { id: string }
       data: CharacterData
       originalData: CharacterData
+      updatedAt: string
       name: string
       canEdit: boolean
     }
@@ -256,7 +258,7 @@ async function checkCharacterAccess(
 
   const { data: character } = await supabase
     .from('characters')
-    .select('user_id, data_json, name')
+    .select('user_id, data_json, name, updated_at')
     .eq('id', characterId)
     .eq('campaign_id', campaignId)
     .single()
@@ -270,9 +272,14 @@ async function checkCharacterAccess(
     user,
     data: structuredClone(character.data_json as CharacterData),
     originalData: structuredClone(character.data_json as CharacterData),
+    updatedAt: character.updated_at as string,
     name: character.name as string,
     canEdit: isOwner || isDm,
   }
+}
+
+function characterSaveRPC() {
+  return coordinatedHPEnabled() ? 'p03_save_character_hp' : 'update_character_data_cas'
 }
 
 async function saveCharacterData(
@@ -283,14 +290,16 @@ async function saveCharacterData(
 ): Promise<SaveResult> {
   if (!characterDataHasValidHP(data)) return { error: INVALID_HP }
   const supabase = await createClient()
-  const { data: changed, error } = await supabase.rpc('update_character_data_cas', {
+  const { data: changed, error } = await supabase.rpc(characterSaveRPC(), {
     p_character_id: characterId,
     p_campaign_id: campaignId,
     p_expected: expected,
     p_next: data,
   })
+  if (isHPWriteConflict(error?.code) || (!error && changed !== true)) {
+    return { error: 'Персонаж изменился. Обновите страницу и повторите действие.' }
+  }
   if (error) return { error: 'Не удалось сохранить персонажа' }
-  if (changed !== true) return { error: 'Персонаж изменился. Обновите страницу и повторите действие.' }
   return { success: true }
 }
 
@@ -325,6 +334,35 @@ export async function updateCharacterIdentityAtomic(
 // ============================================================
 // HP
 // ============================================================
+
+export async function repairCharacterHP(
+  characterId: string,
+  campaignId: string,
+  expectedUpdatedAt: string,
+  values: unknown
+): Promise<ErrorResult | SuccessResult> {
+  const hp = readCharacterHP(values)
+  if (!hp) return { error: INVALID_HP }
+  const access = await checkCharacterAccess(characterId, campaignId)
+  if ('error' in access) return access
+  if (!access.canEdit) return { error: 'Нет прав' }
+  if (!expectedUpdatedAt || access.updatedAt !== expectedUpdatedAt || readCharacterHP(access.data?.hp)) {
+    return { error: 'Лист персонажа изменился. Обновите страницу перед исправлением HP.' }
+  }
+  const supabase = await createClient()
+  const { data: saved, error } = await supabase.rpc('p03_save_character_hp', {
+    p_character_id: characterId,
+    p_campaign_id: campaignId,
+    p_expected: access.originalData,
+    p_next: { ...access.data, hp },
+  })
+  if (isHPWriteConflict(error?.code)) {
+    return { error: 'Данные HP изменились или требуют сверки с токенами.' }
+  }
+  if (error || saved !== true) return { error: 'Не удалось сохранить исправленные HP' }
+  revalidatePath(`/campaign/${campaignId}/characters/${characterId}`)
+  return { success: true }
+}
 
 export async function updateCharacterHP(
   characterId: string,

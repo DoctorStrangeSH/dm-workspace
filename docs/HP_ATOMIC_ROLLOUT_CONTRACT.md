@@ -52,6 +52,26 @@ Use only disposable DEV campaign, scene, character and tokens, and two independe
 
 Tests must use independent real authenticated sessions and overlapping requests; sequential SQL or unit tests of string fragments do not satisfy this gate. Record fixture IDs and outcomes without logging JWTs or passwords.
 
+## Local verification and remaining delivery work
+
+The isolated suite runs the captured baseline, the coordinated SQL prototype
+and the real character actions through a local database adapter. The application
+scenarios cover long rest, level-up and a natural 20 death save in both
+transaction orders. The adapter supplies a synthetic identity and maps
+PostgreSQL conflicts to the existing character-save response.
+[Local run instructions](../tests/hp-postgres/README.md) · [PR #298](https://github.com/DoctorStrangeSH/dm-workspace/pull/298).
+
+| State | Work | Acceptance |
+| --- | --- | --- |
+| Verified locally | Coordinated HP and application transitions | Isolated baseline and candidate suites pass, including standalone token races and concurrent long rest, level-up and natural 20. |
+| Merged | P-01 schema baseline | Restore the complete schema from Git using the versioned Supabase baseline. [PR #299](https://github.com/DoctorStrangeSH/dm-workspace/pull/299). |
+| CI verification | Candidate on the full Supabase schema | Two independently signed-in players call the experimental token RPC through PostgREST on a disposable stack. Verify overlapping requests, committed HP and Realtime records, rollback, and denied roles and scene mismatches. |
+| CI verification | Versioned token and character HP API | Apply the [migration](../supabase/migrations/20261206115055_coordinated_token_hp.sql) to the disposable full stack. Verify public RPC authorization, private helper grants, sheet saves, and [rollback](../supabase/verification/revert_coordinated_hp.sql). |
+| Draft integration | Combat, sheet and token lifecycle | Token creation, relinking and deletion coordinate with HP writes. The server-side switch `DM_WORKSPACE_COORDINATED_HP` defaults off. |
+| CI verification | Direct-write cutover | Enable the guards on the disposable database. Reject legacy direct HP writes and preserve ordinary movement and notes edits. Reject activation when any linked token already disagrees with its sheet. |
+| Open | Authorized DEV cutover and application integration | Verify the installed function and ledger with a disposable fixture. Exercise two independently authenticated users, all callers and Realtime. |
+| Open | Release acceptance | Verify Preview, rollback and Production approval under the gates below. |
+
 ## Release gates
 
 - [ ] All HP writers inventoried against current `main`; no uncoordinated writer remains.
@@ -64,3 +84,19 @@ Tests must use independent real authenticated sessions and overlapping requests;
 - [ ] Explicit approval before Production migration or data mutation.
 
 Current decision: keep #182 and the stacked #160–#172 SQL/test drafts open for review; do not merge or apply them as a stack. Extract a clean main-based implementation only after DEV test prerequisites are ready.
+
+The lifecycle migration installs the guards disabled. [The cutover script](../supabase/verification/enable_coordinated_hp_guards.sql) takes the character and token table locks, checks linked HP, then enables both guards and revokes the old atomic HP grant in one transaction. Run it during the application switch on the verified target. Turn off the new application path before applying [the schema rollback](../supabase/verification/revert_coordinated_hp.sql).
+
+The read-only DEV check found four linked tokens. Two need review. One token has a different HP pair from its valid character sheet. The other has no token HP and the sheet contains non-numeric HP values. DB-wide activation refuses both cases without changing them.
+
+For each approved repair, capture the character's current `data_json -> 'hp'` and this ordered token snapshot in a read-only session:
+
+```sql
+SELECT jsonb_agg(jsonb_build_object(
+  'id', id, 'scene_id', scene_id, 'hp_current', hp_current, 'hp_max', hp_max
+) ORDER BY id)
+FROM public.tokens
+WHERE character_id = '<reviewed-character-uuid>';
+```
+
+In an administrator transaction, load [the session-local reconciliation function](../supabase/verification/reconcile_coordinated_hp.sql) and call `pg_temp.p03_reconcile_linked_hp(character_id, campaign_id, expected_sheet_hp, expected_tokens, confirmed_current, confirmed_max)`. It locks the character and linked tokens and rejects stale snapshots, invalid bounds and invalid campaign links. Review its before-and-after result before committing. The repair preserves unrelated sheet data and current temporary HP. Run cutover preflight after reconciliation.

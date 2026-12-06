@@ -3,12 +3,17 @@
 set -euo pipefail
 
 reconciled=false
+verify_hp=false
+if [[ "${1:-}" == --verify-hp && "${2:-}" == --git ]]; then
+  verify_hp=true
+  shift
+fi
 if [[ "${1:-}" == --reconciled ]]; then
   reconciled=true
   shift
 fi
 if [[ $# -ne 1 ]] || [[ "$reconciled" == true && "$1" == --* ]]; then
-  echo 'Usage: run_p01_local_stack.sh [--reconciled] <schema-export.zip> | --synthetic | --git-baseline | --git' >&2
+  echo 'Usage: run_p01_local_stack.sh [--reconciled] <schema-export.zip> | --synthetic | --git-baseline | [--verify-hp] --git' >&2
   exit 2
 fi
 
@@ -16,6 +21,8 @@ verification_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 migrations_dir="$verification_dir/../baseline/migrations"
 baseline="$migrations_dir/20261206084554_p01_dev_schema_baseline.sql"
 upgrade="$migrations_dir/20261206084558_p01_reconcile_storage_and_templates.sql"
+hp_migration="$verification_dir/../migrations/20261206115055_coordinated_token_hp.sql"
+hp_lifecycle="$verification_dir/../migrations/20261206120239_coordinated_token_lifecycle.sql"
 docker info --format '{{.ServerVersion}}' >/dev/null
 lab_dir="$(mktemp -d "${TMPDIR:-/tmp}/p01-replay-XXXXXXXX")"
 lab_id="$(basename -- "$lab_dir")"
@@ -72,6 +79,7 @@ if [[ "$1" == --git || "$1" == --git-baseline ]]; then
   mkdir -p "$lab_dir/supabase/migrations"
   cp -- "$baseline" "$lab_dir/supabase/migrations/"
   if [[ "$1" == --git ]]; then cp -- "$upgrade" "$lab_dir/supabase/migrations/"; fi
+  if [[ "$verify_hp" == true ]]; then cp -- "$hp_migration" "$hp_lifecycle" "$lab_dir/supabase/migrations/"; fi
 fi
 
 if docker container inspect "$db_container" >/dev/null 2>&1; then
@@ -120,6 +128,14 @@ else
       version="${upgrade##*/}"
       expected+=$'\n'"${version%%_*}"
     fi
+    if [[ "$verify_hp" == true ]]; then
+      hp_version="${hp_migration##*/}"
+      hp_version="${hp_version%%_*}"
+      expected+=$'\n'"$hp_version"
+      lifecycle_version="${hp_lifecycle##*/}"
+      lifecycle_version="${lifecycle_version%%_*}"
+      expected+=$'\n'"$lifecycle_version"
+    fi
     if [[ "$applied" != "$expected" ]]; then
       echo 'Unexpected migration ledger in the disposable Git replay' >&2
       exit 1
@@ -128,6 +144,16 @@ else
   local_psql -q < "$verification_dir/p01_stack_archive_checks.sql"
   if [[ "$1" == --git || "$reconciled" == true ]]; then
     local_psql -q < "$verification_dir/p01_stack_upgrade_checks.sql"
+  fi
+  if [[ "$verify_hp" == true ]]; then
+    hp_tests="$verification_dir/../../tests/hp-postgres"
+    local_psql -q -c 'CREATE SCHEMA hp_lab'
+    {
+      echo "SET hp_lab.isolated = 'disposable-supabase-stack';"
+      cat "$hp_tests/coordinated-damage.sql"
+    } | local_psql -q
+    cli status -o json > "$lab_dir/status.json"
+    node "$hp_tests/full-schema.mjs" "$lab_dir/status.json" "$hp_version" "$lifecycle_version" >&2
   fi
   {
     echo 'SET search_path = pg_catalog;'

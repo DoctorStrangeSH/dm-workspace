@@ -8,6 +8,7 @@ import * as hp from '../src/lib/dnd/character-hp'
 import * as identity from '../src/lib/dnd/character-identity-patch'
 import * as classes from '../src/lib/dnd/srd-class-utils'
 import * as constants from '../src/lib/dnd/constants'
+import * as coordinatedHP from '../src/lib/actions/coordinated-hp'
 import { srdClassToClassInfo, srdSpeciesToRaceInfo } from '../src/lib/dnd/srd-adapter'
 import { buildCharacterData } from '../src/lib/dnd/character-builder'
 
@@ -19,14 +20,17 @@ const source = ts.transpileModule(
 function rig(
   data: unknown = { ...types.createEmptyCharacterData(), class: 'fighter' },
   authorized = true,
-  changed = true
+  changed = true,
+  coordinated = false
 ) {
   const writes: { kind: string; args: unknown }[] = []
   const events: string[] = []
   const reads = {
     select: () => reads,
     eq: () => reads,
-    single: async () => ({ data: { user_id: 'owner', data_json: data, name: 'Test' } }),
+    single: async () => ({
+      data: { user_id: 'owner', data_json: data, name: 'Test', updated_at: 'reviewed-version' },
+    }),
   }
   const db = {
     auth: { getUser: async () => ({ data: { user: authorized ? { id: 'owner' } : null } }) },
@@ -52,6 +56,7 @@ function rig(
     '@/lib/dnd/character-identity-patch': identity,
     '@/lib/dnd/srd-class-utils': classes,
     '@/lib/dnd/constants': constants,
+    './coordinated-hp': { ...coordinatedHP, coordinatedHPEnabled: () => coordinated },
     './logs': { logEvent: async () => events.push('log') },
   }
   const exports: Record<string, unknown> = {}
@@ -61,6 +66,32 @@ function rig(
   }, exports)
   return { actions: exports as typeof import('../src/lib/actions/characters'), writes, events }
 }
+
+test('explicit repair checks the sheet version and writes through the atomic HP API', async () => {
+  const data = {
+    ...types.createEmptyCharacterData(),
+    hp: { current: 'D101', max: 'D101', temp: 3 },
+  }
+  const values = { current: 7, max: 10, temp: 3 }
+  const r = rig(data)
+  assert.ok('error' in (await r.actions.repairCharacterHP('character', 'campaign', 'old', values)))
+  assert.deepEqual(r.writes, [])
+  assert.deepEqual(
+    await r.actions.repairCharacterHP('character', 'campaign', 'reviewed-version', values),
+    { success: true }
+  )
+  assert.deepEqual(r.writes, [
+    {
+      kind: 'p03_save_character_hp',
+      args: {
+        p_character_id: 'character',
+        p_campaign_id: 'campaign',
+        p_expected: data,
+        p_next: { ...data, hp: values },
+      },
+    },
+  ])
+})
 
 test('create/full JSON/manual HP actions reject corrupt HP before INSERT or RPC', async () => {
   for (const invalid of [
@@ -161,6 +192,25 @@ test('valid manual HP retains original JSON as CAS expected; save failures do no
     'error' in (await stale.actions.updateCharacterHP('character', 'campaign', { current: 5 }))
   )
   assert.equal(stale.events.length, 0)
+})
+
+test('coordinated sheet HP uses the versioned RPC with the original snapshot', async () => {
+  const data = { ...types.createEmptyCharacterData(), class: 'fighter', notes: 'keep' }
+  const r = rig(data, true, true, true)
+  assert.deepEqual(await r.actions.updateCharacterHP('character', 'campaign', { current: 5 }), {
+    success: true,
+  })
+  assert.deepEqual(r.writes, [
+    {
+      kind: 'p03_save_character_hp',
+      args: {
+        p_character_id: 'character',
+        p_campaign_id: 'campaign',
+        p_expected: data,
+        p_next: { ...data, hp: { ...data.hp, current: 5 } },
+      },
+    },
+  ])
 })
 
 test('level-up malformed requests and saved state produce no RPC, log or revalidation', async () => {

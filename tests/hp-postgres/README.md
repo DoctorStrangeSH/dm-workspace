@@ -81,3 +81,80 @@ Next: design and separately test a coordinated writer protocol, including
 null-safe validation, authorization/revalidation, character-first locking,
 all siblings, direct writers and link-set changes. Keep these reproductions
 as historical baseline tests; replacement tests must assert safe outcomes.
+
+## Opt-in linked-token HP experiment
+
+After installing the fixture dependencies above, run:
+
+```sh
+npm test --prefix tests/hp-postgres -- --candidate
+```
+
+The runner adds `coordinated-damage.sql` to a disposable cluster and writes a
+separate summary to `results/candidate.json`. The captured baseline and its
+report remain available through the default command.
+
+The experiment uses local administrative connections to change linked HP and check
+creation, relinking, unlinking and explicit deletion of tokens. PostgreSQL locks the character before locking
+sibling tokens in ID order. The tests observe actual overlap in both target orders,
+then check that two hits of 3 and 4 from 20 leave the character and both tokens
+at 13. They also check rejection of malformed HP, existing drift and
+cross-campaign links, and rollback of rows and local outbox events after a
+synthetic sibling-write failure. Application roles have no execute grant.
+
+Healing uses the HP read under the character lock and stops at maximum HP.
+The experiment checks two overlapping orders with damage across different tokens.
+Manual HP requires the editor's expected current value. A stale update returns
+a conflict and leaves the damage and its outbox events intact.
+
+Character-sheet saves compare the expected full sheet with the locked row.
+A successful save updates both current and maximum HP on each linked token
+in one transaction. A note-only save leaves token rows and outbox untouched.
+The tests cover damage before and after a sheet save, a stale note save and
+retry, a sheet without tokens, and rollback if a sibling write fails.
+Temporary HP remains on the character sheet in this fixture.
+
+Creation reads current and maximum HP after acquiring the same locks. Tests
+cover a first token, then creation and damage in both orders with actual lock
+overlap. All three tokens and the character finish at 17 after a hit of 3 from
+20. Invalid campaign links and pre-existing drift abort creation before a row or
+outbox event is written.
+
+Relinking an existing token between two characters takes both character locks
+in ID order before locking tokens. The token adopts the destination character's
+current and maximum HP. Tests cover overlapping relinks in opposite directions,
+damage on either character before and after the relink, and rejection of damage
+that targeted the old link while waiting. Stale links and cross-campaign
+requests fail before any change to the rows or outbox.
+
+Unlinking keeps the token's current and maximum HP at the point where its
+link is removed. Explicit deletion removes the token from subsequent updates.
+Tests cover damage to a sibling in both transaction orders and verify that
+damage already waiting on the removed link returns a conflict. A removal
+request with a stale link preserves all rows and local outbox events.
+
+The standalone-token path uses the same HP arithmetic and a token-only lock.
+Its tests verify two concurrent hits, rejection of a stale set, and refusal
+to use this path on a token with a character link.
+
+Other HP writers, indirect deletions through foreign-key actions and
+authenticated DEV acceptance remain open in the
+[rollout contract](../../docs/HP_ATOMIC_ROLLOUT_CONTRACT.md).
+
+## Application action scenarios
+
+To run the database scenarios together with the real character action code:
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm ci --prefix tests/hp-postgres --ignore-scripts --no-audit --no-fund
+npm test --prefix tests/hp-postgres -- --candidate --app-transitions
+```
+
+The harness bundles the actual long-rest, level-up and death-save actions.
+It substitutes the authentication, cache, log and database boundary, and routes
+the character CAS to the coordinated function in the disposable cluster.
+Two PostgreSQL connections overlap each action with damage or healing in both
+orders. The death-save case fixes the die at a natural 20. The tests verify HP
+on the sheet and both tokens, preserved notes, and action side effects.
+The PR workflow runs the combined suite and retains its synthetic report.
