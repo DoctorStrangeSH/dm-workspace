@@ -360,7 +360,14 @@ try {
     new URL('../../supabase/verification/enable_coordinated_hp_guards.sql', import.meta.url),
     'utf8'
   )
-  await pool.query('UPDATE public.tokens SET hp_current = 8 WHERE id = $1', [tokens[0]])
+  const legacyHP = { current: 'unrecorded', max: 'unrecorded' }
+  await pool.query(
+    "UPDATE public.characters SET data_json = jsonb_set(data_json, '{hp}', $1) WHERE id = $2",
+    [legacyHP, character]
+  )
+  await pool.query('UPDATE public.tokens SET hp_current = NULL, hp_max = NULL WHERE id = $1', [
+    tokens[0],
+  ])
   const preflight = await pool.connect()
   try {
     await assert.rejects(
@@ -375,7 +382,54 @@ try {
     SELECT tgenabled FROM pg_trigger WHERE tgname = 'p03_token_write_guard'
   `)
   assert.deepEqual(guardAfterFailure.rows, [{ tgenabled: 'D' }])
-  await pool.query('UPDATE public.tokens SET hp_current = 9 WHERE id = $1', [tokens[0]])
+  const snapshot = [
+    { id: tokens[0], scene_id: scenes[0], hp_current: null, hp_max: null },
+    { id: tokens[1], scene_id: scenes[1], hp_current: 9, hp_max: 22 },
+  ]
+  const repair = await pool.connect()
+  try {
+    await repair.query('BEGIN')
+    await repair.query(
+      await readFile(
+        new URL('../../supabase/verification/reconcile_coordinated_hp.sql', import.meta.url),
+        'utf8'
+      )
+    )
+    const reconcile = (expectedHP, expectedTokens, current = 9) =>
+      repair.query('SELECT pg_temp.p03_reconcile_linked_hp($1,$2,$3,$4,$5,$6) AS result', [
+        character,
+        campaign,
+        expectedHP,
+        JSON.stringify(expectedTokens),
+        current,
+        22,
+      ])
+    for (const [sheet, linked, current, code] of [
+      [{}, snapshot, 9, '40001'],
+      [legacyHP, snapshot.slice(1), 9, '40001'],
+      [legacyHP, snapshot, 23, '22023'],
+    ]) {
+      await repair.query('SAVEPOINT before_repair')
+      await assert.rejects(() => reconcile(sheet, linked, current), { code })
+      await repair.query('ROLLBACK TO before_repair')
+      await repair.query('RELEASE before_repair')
+    }
+    const { rows } = await reconcile(legacyHP, snapshot)
+    assert.deepEqual(rows[0].result, {
+      sheet_before: legacyHP,
+      tokens_before: snapshot,
+      sheet_after: next.hp,
+      updated_tokens: 2,
+    })
+    await repair.query('COMMIT')
+  } finally {
+    await repair.query('ROLLBACK')
+    repair.release()
+  }
+  await assertHp(9, 22, next.notes)
+  console.log(
+    'Legacy HP reconciliation: stale and invalid approvals denied, confirmed HP restored before guard activation'
+  )
   await pool.query(enableGuards)
   const playerToken = { token: player.jwt, method: 'PATCH' }
   const forbiddenToken = await request(

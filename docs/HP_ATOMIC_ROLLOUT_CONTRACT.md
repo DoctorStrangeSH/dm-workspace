@@ -88,3 +88,15 @@ Current decision: keep #182 and the stacked #160–#172 SQL/test drafts open for
 The lifecycle migration installs the guards disabled. [The cutover script](../supabase/verification/enable_coordinated_hp_guards.sql) takes the character and token table locks, checks linked HP, then enables both guards and revokes the old atomic HP grant in one transaction. Run it during the application switch on the verified target. Turn off the new application path before applying [the schema rollback](../supabase/verification/revert_coordinated_hp.sql).
 
 The read-only DEV check found four linked tokens. Two need review. One token has a different HP pair from its valid character sheet. The other has no token HP and the sheet contains non-numeric HP values. DB-wide activation refuses both cases without changing them.
+
+For each approved repair, capture the character's current `data_json -> 'hp'` and this ordered token snapshot in a read-only session:
+
+```sql
+SELECT jsonb_agg(jsonb_build_object(
+  'id', id, 'scene_id', scene_id, 'hp_current', hp_current, 'hp_max', hp_max
+) ORDER BY id)
+FROM public.tokens
+WHERE character_id = '<reviewed-character-uuid>';
+```
+
+In an administrator transaction, load [the session-local reconciliation function](../supabase/verification/reconcile_coordinated_hp.sql) and call `pg_temp.p03_reconcile_linked_hp(character_id, campaign_id, expected_sheet_hp, expected_tokens, confirmed_current, confirmed_max)`. It locks the character and linked tokens and rejects stale snapshots, invalid bounds and invalid campaign links. Review its before-and-after result before committing. The repair preserves unrelated sheet data and current temporary HP. Run cutover preflight after reconciliation.
