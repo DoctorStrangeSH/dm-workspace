@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { setTimeout } from 'node:timers/promises'
 import pg from 'pg'
@@ -11,6 +12,48 @@ assert.equal(url.username, 'postgres')
 assert.equal(url.pathname, '/postgres')
 assert.ok(url.port && !url.search)
 url.hostname = '127.0.0.1'
+const api = new URL(status.API_URL)
+assert.equal(api.protocol, 'http:')
+assert.ok(['localhost', '127.0.0.1'].includes(api.hostname))
+assert.ok(api.port && !api.username && !api.password)
+api.hostname = '127.0.0.1'
+const clientKey = status.ANON_KEY ?? status.PUBLISHABLE_KEY
+const adminKey = status.SERVICE_ROLE_KEY ?? status.SECRET_KEY
+assert.ok(clientKey && adminKey, 'Local Supabase credentials unavailable')
+
+function request(path, body, { admin = false, token } = {}) {
+  const headers = { apikey: admin ? adminKey : clientKey, 'Content-Type': 'application/json' }
+  const jwt = admin ? status.SERVICE_ROLE_KEY : token
+  if (jwt) headers.Authorization = 'Bearer ' + jwt
+  return fetch(new URL(path, api), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  })
+}
+
+async function createPlayer() {
+  const username = 'p03-' + randomUUID()
+  const email = username + '@example.com'
+  const password = randomUUID()
+  const created = await request(
+    '/auth/v1/admin/users',
+    {
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { username },
+    },
+    { admin: true }
+  )
+  assert.ok(created.ok, 'Fixture signup failed: ' + created.status)
+  const login = await request('/auth/v1/token?grant_type=password', { email, password })
+  assert.ok(login.ok, 'Fixture login failed: ' + login.status)
+  const session = await login.json()
+  assert.ok(session.user?.id && session.access_token, 'Missing fixture identity')
+  return { id: session.user.id, jwt: session.access_token }
+}
 
 const pool = new pg.Pool({
   connectionString: url.toString(),
@@ -64,7 +107,7 @@ try {
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')) AS private
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hp_lab'
   `)
-  assert.deepEqual(privileges, [{ count: 9, private: true }])
+  assert.deepEqual(privileges, [{ count: 10, private: true }])
   await pool.query(
     `INSERT INTO auth.users (id, email, raw_user_meta_data)
     VALUES ($1,'hp-fixture@example.invalid','{"username":"hp-fixture"}')`,
@@ -127,6 +170,91 @@ try {
   }
   console.log(
     'Full Supabase schema: 20 → 17 → 13, both scenes synchronized, rollback and prototype ACL verified'
+  )
+
+  const [player, coowner, outsider] = await Promise.all([
+    createPlayer(),
+    createPlayer(),
+    createPlayer(),
+  ])
+  await pool.query(
+    "INSERT INTO public.campaign_members(campaign_id,user_id,role) VALUES ($1,$2,'player'),($1,$3,'player')",
+    [campaign, player.id, coowner.id]
+  )
+  await pool.query('UPDATE public.tokens SET owner_id = $1 WHERE id = ANY($2::uuid[])', [
+    player.id,
+    tokens,
+  ])
+  await pool.query(
+    'INSERT INTO public.token_owners(token_id,user_id,campaign_id,added_by) VALUES ($1,$2,$3,$4)',
+    [tokens[1], coowner.id, campaign, owner]
+  )
+
+  const apply = (actor, index, amount, overrides = {}) =>
+    request(
+      '/rest/v1/rpc/p03_apply_token_hp',
+      {
+        p_token_id: tokens[index],
+        p_scene_id: scenes[index],
+        p_amount: amount,
+        p_mode: 'damage',
+        ...overrides,
+      },
+      { token: actor?.jwt }
+    )
+  for (const [actor, index, overrides] of [
+    [outsider, 0],
+    [coowner, 0],
+    [player, 0, { p_scene_id: scenes[1] }],
+  ]) {
+    const response = await apply(actor, index, 1, overrides)
+    assert.equal(response.status, 403)
+    assert.equal((await response.json()).code, '42501')
+  }
+  const anon = await apply(null, 0, 1)
+  assert.ok([401, 403, 404].includes(anon.status), 'Anonymous RPC must be denied')
+  const stale = await apply(player, 0, 10, { p_mode: 'set', p_expected_hp: 20 })
+  assert.ok(!stale.ok)
+  assert.equal((await stale.json()).code, '40001')
+  await assertHp(13)
+
+  const locker = await pool.connect()
+  let requests = []
+  try {
+    await locker.query('BEGIN')
+    await locker.query('SELECT id FROM public.characters WHERE id = $1 FOR UPDATE', [character])
+    requests = [apply(player, 0, 3), apply(coowner, 1, 4)]
+    for (const pending of requests) pending.catch(() => {})
+    let waiters = 0
+    for (let attempt = 0; attempt < 80 && waiters !== 2; attempt++) {
+      const { rows } = await pool.query(`
+        SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND query LIKE '%p03_apply_token_hp%'
+      `)
+      waiters = rows[0].count
+      if (waiters !== 2) await setTimeout(50)
+    }
+    assert.equal(waiters, 2, 'Both authenticated RPC calls must overlap on the character lock')
+    await assertHp(13)
+    await locker.query('COMMIT')
+    const responses = await Promise.all(requests)
+    const values = []
+    for (const response of responses) {
+      const body = await response.json()
+      assert.ok(response.ok, 'Authenticated HP RPC failed: ' + (body.code ?? response.status))
+      values.push(body)
+    }
+    values.sort((a, b) => a - b)
+    assert.equal(values[0], 6)
+    assert.ok([9, 10].includes(values[1]))
+    await assertHp(6)
+  } finally {
+    await locker.query('ROLLBACK')
+    locker.release()
+    await Promise.allSettled(requests)
+  }
+  console.log(
+    'Authenticated HP RPC: two overlapping player requests, role and scene denials, stale edit protection'
   )
 } finally {
   await pool.end()

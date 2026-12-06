@@ -141,6 +141,10 @@ else
       echo "SET hp_lab.isolated = 'disposable-supabase-stack';"
       cat "$hp_tests/coordinated-damage.sql"
     } | local_psql -q
+    {
+      echo "SET hp_lab.isolated = 'disposable-supabase-stack';"
+      cat "$hp_tests/authenticated-hp.sql"
+    } | local_psql -q
     cli status -o json > "$lab_dir/status.json"
     node "$hp_tests/full-schema.mjs" "$lab_dir/status.json" >&2
   fi
