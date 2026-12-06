@@ -13,6 +13,7 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $function$
 DECLARE
+  sheet_data jsonb;
   sheet_hp jsonb;
   token_snapshot jsonb;
   repaired_hp jsonb;
@@ -23,13 +24,17 @@ BEGIN
     RAISE EXCEPTION 'Invalid confirmed HP or token snapshot' USING ERRCODE = '22023';
   END IF;
 
-  SELECT character.data_json -> 'hp' INTO sheet_hp
+  SELECT character.data_json INTO sheet_data
   FROM public.characters AS character
   WHERE character.id = p_character_id AND character.campaign_id = p_campaign_id
   FOR UPDATE;
-  IF NOT FOUND OR sheet_hp IS DISTINCT FROM p_expected_sheet_hp THEN
+  IF NOT FOUND OR (sheet_data -> 'hp') IS DISTINCT FROM p_expected_sheet_hp THEN
     RAISE EXCEPTION 'Character HP snapshot changed' USING ERRCODE = '40001';
   END IF;
+  IF jsonb_typeof(sheet_data) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'Character sheet also needs review' USING ERRCODE = '22023';
+  END IF;
+  sheet_hp := sheet_data -> 'hp';
 
   PERFORM 1 FROM public.tokens
   WHERE character_id = p_character_id
