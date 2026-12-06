@@ -67,7 +67,8 @@ PostgreSQL conflicts to the existing character-save response.
 | Merged | P-01 schema baseline | Restore the complete schema from Git using the versioned Supabase baseline. [PR #299](https://github.com/DoctorStrangeSH/dm-workspace/pull/299). |
 | CI verification | Candidate on the full Supabase schema | Two independently signed-in players call the experimental token RPC through PostgREST on a disposable stack. Verify overlapping requests, committed HP and Realtime records, rollback, and denied roles and scene mismatches. |
 | CI verification | Versioned token and character HP API | Apply the [migration](../supabase/migrations/20261206115055_coordinated_token_hp.sql) to the disposable full stack. Verify public RPC authorization, private helper grants, sheet saves, and [rollback](../supabase/verification/revert_coordinated_hp.sql). |
-| Open | Coordinate application writes | Connect combat, sheet and token lifecycle actions. Restrict old write paths in the same cutover. |
+| Draft integration | Combat and sheet actions | The map carries the original HP into manual edits. The new RPC path is behind `DM_WORKSPACE_COORDINATED_HP`, which defaults off while token lifecycle and direct-write restrictions are pending. |
+| Open | Coordinate remaining application writes | Connect token creation, removal and relinking. Restrict legacy database writers before enabling the new path. |
 | Open | Authorized DEV cutover and application integration | Verify the installed function and ledger with a disposable fixture. Exercise two independently authenticated users, all callers and Realtime. |
 | Open | Release acceptance | Verify Preview, rollback and Production approval under the gates below. |
 

@@ -6,6 +6,9 @@ on:
       - tests/hp-postgres/**
       - .github/workflows/hp-local-postgres.yml
       - src/lib/actions/characters.ts
+      - src/lib/actions/coordinated-hp.ts
+      - src/lib/actions/combat.ts
+      - src/lib/actions/tokens.ts
       - src/lib/dnd/**
       - src/lib/types.ts
       - supabase/baseline/migrations/**

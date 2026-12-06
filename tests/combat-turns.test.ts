@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import * as turnHelpers from '../src/lib/maps/initiative'
 import * as formulas from '../src/lib/dnd/formulas'
+import * as coordinatedHP from '../src/lib/actions/coordinated-hp'
 const source = ts.transpileModule(
   readFileSync(new URL('../src/lib/actions/combat.ts', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
@@ -16,12 +17,27 @@ type Row = {
   turn_order: number
   is_current: boolean
 }
-function rig(initial: Row[], isDm = true, failCurrent = false, tokenIds = ['t', 'u', 'v']) {
+function rig(
+  initial: Row[],
+  isDm = true,
+  failCurrent = false,
+  tokenIds = ['t', 'u', 'v'],
+  coordinated = false
+) {
   const rows = structuredClone(initial)
   const writes: { table: string; value: Record<string, unknown>; filters: [string, unknown][] }[] =
     []
   const queries: { table: string; orders: string[] }[] = []
+  const rpcCalls: { name: string; args: Record<string, unknown> }[] = []
   const db = {
+    auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) },
+    async rpc(name: string, args: Record<string, unknown>) {
+      rpcCalls.push({ name, args })
+      if (args.p_mode === 'set' && args.p_expected_hp !== 20) {
+        return { data: null, error: { code: '40001' } }
+      }
+      return { data: 17, error: null }
+    },
     from(table: string) {
       const filters: [string, unknown][] = []
       const orders: { key: string; ascending: boolean }[] = []
@@ -33,7 +49,15 @@ function rig(initial: Row[], isDm = true, failCurrent = false, tokenIds = ['t', 
           return {
             data: tokenIds
               .filter((id) => filters.every(([key, value]) => key !== 'id' || value === id))
-              .map((id) => ({ id, name: 'Hero', character_id: null, entity_id: null })),
+              .map((id) => ({
+                id,
+                name: 'Hero',
+                character_id: null,
+                entity_id: null,
+                owner_id: 'owner',
+                hp_current: 20,
+                hp_max: 20,
+              })),
             error: null,
           }
         if (table !== 'initiative') throw Error('unexpected table ' + table)
@@ -98,8 +122,9 @@ function rig(initial: Row[], isDm = true, failCurrent = false, tokenIds = ['t', 
     },
   }
   const imports: Record<string, unknown> = {
+    './coordinated-hp': { ...coordinatedHP, coordinatedHPEnabled: () => coordinated },
     '@/lib/supabase/server': { createClient: async () => db },
-    '@/lib/queries/access': { getCampaignAccess: async () => ({ isDm }) },
+    '@/lib/queries/access': { getCampaignAccess: async () => ({ isDm, isMember: true }) },
     'next/cache': { revalidatePath: () => {} },
     './logs': { logEvent: async () => {} },
     '@/lib/maps/initiative': turnHelpers,
@@ -110,13 +135,42 @@ function rig(initial: Row[], isDm = true, failCurrent = false, tokenIds = ['t', 
     assert.ok(name in imports, 'unexpected dependency ' + name)
     return imports[name]
   }, exports)
-  return { actions: exports as typeof import('../src/lib/actions/combat'), rows, writes, queries }
+  return {
+    actions: exports as typeof import('../src/lib/actions/combat'),
+    rows,
+    writes,
+    queries,
+    rpcCalls,
+  }
 }
 const rows: Row[] = [
   { id: 'a', scene_id: 'scene', token_id: 't', initiative: 18, turn_order: 0, is_current: false },
   { id: 'b', scene_id: 'scene', token_id: 'u', initiative: 0, turn_order: 7, is_current: true },
   { id: 'c', scene_id: 'scene', token_id: 'v', initiative: 10, turn_order: 20, is_current: false },
 ]
+test('coordinated combat sends relative damage and refuses stale absolute HP edits', async () => {
+  const r = rig(rows, true, false, ['t'], true)
+  assert.deepEqual(await r.actions.damageToken('t', 'scene', 3, 'damage'), {
+    success: true,
+    hp: 17,
+  })
+  assert.deepEqual(r.rpcCalls[0], {
+    name: 'p03_apply_token_hp',
+    args: {
+      p_token_id: 't',
+      p_scene_id: 'scene',
+      p_amount: 3,
+      p_mode: 'damage',
+      p_expected_hp: null,
+    },
+  })
+  assert.ok('error' in (await r.actions.damageToken('t', 'scene', 10, 'set')))
+  assert.equal(r.rpcCalls.length, 1)
+  const stale = await r.actions.damageToken('t', 'scene', 10, 'set', 19)
+  assert.ok('error' in stale && stale.error?.includes('HP изменилось'))
+  assert.equal(r.rpcCalls[1].args.p_expected_hp, 19)
+  assert.deepEqual(r.writes, [])
+})
 test('actual nextTurn action cycles through gaps and wraps', async () => {
   const r = rig(rows)
   assert.ok('success' in (await r.actions.nextTurn('scene')))

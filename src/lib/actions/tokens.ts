@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { getCampaignAccess } from '@/lib/queries/access'
 import type { TokenCondition } from '@/lib/types'
+import { applyCoordinatedTokenHP, coordinatedHPEnabled } from './coordinated-hp'
 
 async function getSceneCampaign(sceneId: string): Promise<string | null> {
   const supabase = await createClient()
@@ -242,7 +243,12 @@ export async function moveToken(tokenId: string, sceneId: string, x: number, y: 
   return { success: true, position: { x: data.x, y: data.y, updated_at: data.updated_at } }
 }
 
-export async function updateTokenHP(tokenId: string, sceneId: string, hp_current: number) {
+export async function updateTokenHP(
+  tokenId: string,
+  sceneId: string,
+  hp_current: number,
+  expectedHP?: number
+) {
   if (!Number.isFinite(hp_current) || hp_current < 0) return { error: 'Некорректное значение HP' }
   const campaignId = await getSceneCampaign(sceneId)
   if (!campaignId) return { error: 'Сцена не найдена' }
@@ -257,6 +263,20 @@ export async function updateTokenHP(tokenId: string, sceneId: string, hp_current
   if (!isMember) return { error: 'Нет доступа к кампании' }
   const canEdit = await canEditToken(tokenId, sceneId, campaignId, user.id, isDm)
   if (!canEdit) return { error: 'Нет прав на изменение HP' }
+
+  if (coordinatedHPEnabled()) {
+    const result = await applyCoordinatedTokenHP(
+      supabase,
+      tokenId,
+      sceneId,
+      hp_current,
+      'set',
+      expectedHP
+    )
+    if ('error' in result) return result
+    revalidatePath(`/campaign/${campaignId}/scenes/${sceneId}`)
+    return result
+  }
 
   const { data, error } = await supabase
     .from('tokens')

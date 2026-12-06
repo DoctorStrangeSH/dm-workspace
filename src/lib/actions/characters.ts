@@ -16,6 +16,7 @@ import { characterIdentityPatch } from '@/lib/dnd/character-identity-patch'
 import { isSubclassForClass, baseClassSlug, isCanonicalCharacterClass } from '@/lib/dnd/srd-class-utils'
 import { getSpellcastingAbility } from '@/lib/dnd/constants'
 import { logEvent } from './logs'
+import { coordinatedHPEnabled, isHPWriteConflict } from './coordinated-hp'
 
 // ============================================================
 // Типы результатов
@@ -162,16 +163,16 @@ export async function updateCharacter(
     if (Object.keys(safeUpdates).some((key) => key !== 'data_json')) {
       return { error: 'Изменения характеристик и остальных полей сохраняйте отдельно' }
     }
-    const { data: changed, error } = await supabase.rpc('update_character_data_cas', {
+    const { data: changed, error } = await supabase.rpc(characterSaveRPC(), {
       p_character_id: characterId,
       p_campaign_id: campaignId,
       p_expected: expected,
       p_next: safeUpdates.data_json,
     })
-    if (error) return { error: 'Не удалось сохранить данные персонажа' }
-    if (changed !== true) {
+    if (isHPWriteConflict(error?.code) || (!error && changed !== true)) {
       return { error: 'Данные персонажа изменились. Обновите страницу и повторите действие.' }
     }
+    if (error) return { error: 'Не удалось сохранить данные персонажа' }
     revalidatePath(`/campaign/${campaignId}/characters/${characterId}`)
     return { success: true }
   }
@@ -275,6 +276,10 @@ async function checkCharacterAccess(
   }
 }
 
+function characterSaveRPC() {
+  return coordinatedHPEnabled() ? 'p03_save_character_hp' : 'update_character_data_cas'
+}
+
 async function saveCharacterData(
   characterId: string,
   campaignId: string,
@@ -283,14 +288,16 @@ async function saveCharacterData(
 ): Promise<SaveResult> {
   if (!characterDataHasValidHP(data)) return { error: INVALID_HP }
   const supabase = await createClient()
-  const { data: changed, error } = await supabase.rpc('update_character_data_cas', {
+  const { data: changed, error } = await supabase.rpc(characterSaveRPC(), {
     p_character_id: characterId,
     p_campaign_id: campaignId,
     p_expected: expected,
     p_next: data,
   })
+  if (isHPWriteConflict(error?.code) || (!error && changed !== true)) {
+    return { error: 'Персонаж изменился. Обновите страницу и повторите действие.' }
+  }
   if (error) return { error: 'Не удалось сохранить персонажа' }
-  if (changed !== true) return { error: 'Персонаж изменился. Обновите страницу и повторите действие.' }
   return { success: true }
 }
 

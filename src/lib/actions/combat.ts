@@ -6,6 +6,7 @@ import { getCampaignAccess } from '@/lib/queries/access'
 import { logEvent } from './logs'
 import { nextTurnEntry } from '@/lib/maps/initiative'
 import { abilityModifier } from '@/lib/dnd/formulas'
+import { applyCoordinatedTokenHP, coordinatedHPEnabled } from './coordinated-hp'
 
 async function getSceneCampaign(sceneId: string): Promise<string | null> {
   const supabase = await createClient()
@@ -349,7 +350,8 @@ export async function damageToken(
   tokenId: string,
   sceneId: string,
   amount: number,
-  type: 'damage' | 'heal' | 'set'
+  type: 'damage' | 'heal' | 'set',
+  expectedHP?: number
 ) {
   if (!Number.isFinite(amount) || amount < 0) return { error: 'Некорректное значение HP' }
   if (type !== 'damage' && type !== 'heal' && type !== 'set') {
@@ -389,6 +391,32 @@ export async function damageToken(
       .eq('user_id', user.id)
       .maybeSingle()
     if (!owner) return { error: 'Нет прав на изменение HP' }
+  }
+
+  const finishDamage = async (hp: number) => {
+    revalidatePath(`/campaign/${campaignId}/scenes/${sceneId}`)
+    if (token.character_id)
+      revalidatePath(`/campaign/${campaignId}/characters/${token.character_id}`)
+
+    await logEvent(
+      campaignId,
+      'token_damage',
+      `${token.name}: ${type === 'damage' ? '-' : type === 'heal' ? '+' : ''}${amount} HP`
+    )
+    return { success: true, hp }
+  }
+
+  if (coordinatedHPEnabled()) {
+    const result = await applyCoordinatedTokenHP(
+      supabase,
+      tokenId,
+      sceneId,
+      amount,
+      type,
+      type === 'set' ? expectedHP : undefined
+    )
+    if ('error' in result) return result
+    return finishDamage(result.hp)
   }
 
   let newHP = token.hp_current
@@ -475,14 +503,5 @@ export async function damageToken(
     }
   }
 
-  revalidatePath(`/campaign/${campaignId}/scenes/${sceneId}`)
-  if (token.character_id) revalidatePath(`/campaign/${campaignId}/characters/${token.character_id}`)
-
-  await logEvent(
-    campaignId,
-    'token_damage',
-    `${token.name}: ${type === 'damage' ? '-' : type === 'heal' ? '+' : ''}${amount} HP`
-  )
-
-  return { success: true, hp: newHP }
+  return finishDamage(newHP)
 }

@@ -91,11 +91,15 @@ export default function TokenMenu({
     const newHP = Math.min(token.hp_max ?? 0, Math.max(0, localHP + delta))
     setLocalHP(newHP)
     startTransition(async () => {
-      const res = await updateTokenHP(token.id, scene.id, newHP)
+      const res = await updateTokenHP(token.id, scene.id, newHP, localHP)
       if ('error' in res) {
         toast.error(res.error ?? t('common.error'))
         setLocalHP(token.hp_current)
-      } else onUpdate()
+        onUpdate()
+      } else {
+        if ('hp' in res && typeof res.hp === 'number') setLocalHP(res.hp)
+        onUpdate()
+      }
     })
   }
 
