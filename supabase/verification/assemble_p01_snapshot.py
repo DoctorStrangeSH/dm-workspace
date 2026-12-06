@@ -37,7 +37,7 @@ def read_archive(path):
     return ((name, files[name]) for name in order)
 
 
-def ordered_statements(files):
+def ordered_statements(files, *, local_stack=False):
     phases = defaultdict(list)
 
     def render(statement):
@@ -51,7 +51,12 @@ def ordered_statements(files):
                     phase = 0
                 case "AlterDefaultPrivilegesStmt" if filename == "public/adp_wipes.sql":
                     phase = 0
-                case "CreateExtensionStmt" | "CommentStmt":
+                case "CreateExtensionStmt":
+                    phase = 1
+                    if local_stack:
+                        stmt.if_not_exists = True
+                        sql = render(stmt)
+                case "CommentStmt":
                     phase = 1
                 case "CreateEnumStmt":
                     phase = 2
@@ -88,16 +93,26 @@ def ordered_statements(files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
+    parser.add_argument("--local-stack", action="store_true", help="Target a fresh lab-owned Supabase stack")
     args = parser.parse_args()
-    statements = ordered_statements(read_archive(args.archive))
-    print("""BEGIN;
+    statements = ordered_statements(read_archive(args.archive), local_stack=args.local_stack)
+    database_check = (
+        "current_database() <> 'postgres'"
+        " OR to_regclass('auth.users') IS NULL"
+        " OR to_regclass('storage.objects') IS NULL"
+        " OR to_regclass('realtime.messages') IS NULL"
+        if args.local_stack else "current_database() !~ '^p01_replay_[a-f0-9]{16}$'"
+    )
+    marker = "disposable-supabase-stack" if args.local_stack else "disposable lab database"
+    marker_setting = "'disposable-supabase-stack'" if args.local_stack else "current_database()"
+    print(f"""BEGIN;
 DO $p01_guard$
 BEGIN
-  IF current_database() !~ '^p01_replay_[a-f0-9]{16}$'
+  IF {database_check}
      OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
-     OR current_setting('dm_workspace.p01_replay', true) IS DISTINCT FROM current_database()
+     OR current_setting('dm_workspace.p01_replay', true) IS DISTINCT FROM {marker_setting}
   THEN
-    RAISE EXCEPTION 'P-01 replay requires a disposable lab database';
+    RAISE EXCEPTION 'P-01 replay requires a {marker}';
   END IF;
 END
 $p01_guard$;

@@ -1,0 +1,35 @@
+name: P-01 isolated Supabase replay
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/p01-supabase-replay.yml
+      - supabase/verification/assemble_p01_snapshot.py
+      - supabase/verification/make_p01_ci_snapshot.py
+      - supabase/verification/p01_stack_smoke.mjs
+      - supabase/verification/run_p01_local_stack.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p01-supabase-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    name: Synthetic schema on Auth, Storage, and Realtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pglast==8.9
+      - run: bash supabase/verification/run_p01_local_stack.sh --synthetic
