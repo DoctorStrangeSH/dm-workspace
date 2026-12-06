@@ -120,7 +120,7 @@ export default function TokenMenu({
 
   const handleDelete = () => {
     startTransition(async () => {
-      const res = await deleteToken(token.id, scene.id)
+      const res = await deleteToken(token.id, scene.id, token.character_id)
       if ('error' in res) {
         toast.error(res.error ?? t('common.error'))
       } else {

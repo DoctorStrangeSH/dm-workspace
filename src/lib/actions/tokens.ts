@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { getCampaignAccess } from '@/lib/queries/access'
 import type { TokenCondition } from '@/lib/types'
-import { applyCoordinatedTokenHP, coordinatedHPEnabled } from './coordinated-hp'
+import { applyCoordinatedTokenHP, coordinatedHPEnabled, isHPWriteConflict } from './coordinated-hp'
 
 async function getSceneCampaign(sceneId: string): Promise<string | null> {
   const supabase = await createClient()
@@ -179,23 +179,34 @@ export async function createToken(
     hpCurrent = null
   if (hpMax !== null && (typeof hpMax !== 'number' || !Number.isFinite(hpMax))) hpMax = null
 
+  const tokenData = {
+    name,
+    character_id: data.characterId ?? null,
+    entity_id: data.entityId ?? null,
+    owner_id: isDm ? (data.owner_id ?? null) : user.id,
+    x: data.x,
+    y: data.y,
+    size: data.size ?? 1,
+    hp_current: hpCurrent,
+    hp_max: hpMax,
+    image_url: data.image_url ?? null,
+    color: data.color ?? '#6366f1',
+  }
+  if (coordinatedHPEnabled()) {
+    const { data: tokenId, error } = await supabase.rpc('p03_create_token', {
+      p_scene_id: sceneId,
+      p_token: tokenData,
+    })
+    if (isHPWriteConflict(error?.code)) {
+      return { error: 'HP персонажа изменилось. Обновите данные и повторите действие.' }
+    }
+    if (error || typeof tokenId !== 'string') return { error: 'Не удалось создать токен' }
+    revalidatePath(`/campaign/${campaignId}/scenes/${sceneId}`)
+    return { success: true, tokenId }
+  }
   const { data: token, error } = await supabase
     .from('tokens')
-    .insert({
-      scene_id: sceneId,
-      campaign_id: campaignId,
-      name,
-      character_id: data.characterId ?? null,
-      entity_id: data.entityId ?? null,
-      owner_id: isDm ? (data.owner_id ?? null) : user.id,
-      x: data.x,
-      y: data.y,
-      size: data.size ?? 1,
-      hp_current: hpCurrent,
-      hp_max: hpMax,
-      image_url: data.image_url ?? null,
-      color: data.color ?? '#6366f1',
-    })
+    .insert({ scene_id: sceneId, campaign_id: campaignId, ...tokenData })
     .select('id')
     .single()
 
@@ -357,7 +368,50 @@ export async function toggleTokenVisibility(tokenId: string, sceneId: string) {
   return { success: true }
 }
 
-export async function deleteToken(tokenId: string, sceneId: string) {
+export async function relinkToken(
+  tokenId: string,
+  sceneId: string,
+  expectedCharacterId: string | null,
+  characterId: string | null
+) {
+  if (!coordinatedHPEnabled()) return { error: 'Перепривязка токенов пока недоступна' }
+  return changeTokenLink(tokenId, sceneId, expectedCharacterId, characterId, false)
+}
+
+async function changeTokenLink(
+  tokenId: string,
+  sceneId: string,
+  expectedCharacterId: string | null,
+  characterId: string | null,
+  remove: boolean
+) {
+  const campaignId = await getSceneCampaign(sceneId)
+  if (!campaignId) return { error: 'Сцена не найдена' }
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('p03_change_token_link', {
+    p_token_id: tokenId,
+    p_scene_id: sceneId,
+    p_expected_character_id: expectedCharacterId,
+    p_character_id: characterId,
+    p_delete: remove,
+  })
+  if (isHPWriteConflict(error?.code))
+    return { error: 'Привязка токена изменилась. Обновите сцену.' }
+  if (error?.code === '42501') return { error: 'Нет прав на изменение привязки токена' }
+  if (error || data !== true)
+    return { error: remove ? 'Не удалось удалить токен' : 'Не удалось изменить привязку' }
+  revalidatePath(`/campaign/${campaignId}/scenes/${sceneId}`)
+  return { success: true }
+}
+
+export async function deleteToken(
+  tokenId: string,
+  sceneId: string,
+  expectedCharacterId: string | null = null
+) {
+  if (coordinatedHPEnabled())
+    return changeTokenLink(tokenId, sceneId, expectedCharacterId, null, true)
   const campaignId = await getSceneCampaign(sceneId)
   if (!campaignId) return { error: 'Сцена не найдена' }
   const { isDm } = await getCampaignAccess(campaignId)

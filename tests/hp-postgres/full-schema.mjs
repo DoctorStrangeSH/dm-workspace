@@ -6,7 +6,9 @@ import pg from 'pg'
 
 const status = JSON.parse(await readFile(process.argv[2], 'utf8'))
 const migrationVersion = process.argv[3]
+const lifecycleVersion = process.argv[4]
 assert.match(migrationVersion, /^\d{14}$/)
+assert.match(lifecycleVersion, /^\d{14}$/)
 const url = new URL(status.DB_URL)
 assert.equal(url.protocol, 'postgresql:')
 assert.ok(['localhost', '127.0.0.1'].includes(url.hostname))
@@ -23,12 +25,12 @@ const clientKey = status.ANON_KEY ?? status.PUBLISHABLE_KEY
 const adminKey = status.SERVICE_ROLE_KEY ?? status.SECRET_KEY
 assert.ok(clientKey && adminKey, 'Local Supabase credentials unavailable')
 
-function request(path, body, { admin = false, token } = {}) {
+function request(path, body, { admin = false, token, method = 'POST' } = {}) {
   const headers = { apikey: admin ? adminKey : clientKey, 'Content-Type': 'application/json' }
   const jwt = admin ? status.SERVICE_ROLE_KEY : token
   if (jwt) headers.Authorization = 'Bearer ' + jwt
   return fetch(new URL(path, api), {
-    method: 'POST',
+    method,
     headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
@@ -111,7 +113,7 @@ try {
     (
       await pool.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')
     ).rows.map(({ version }) => version),
-    ['20261206084554', '20261206084558', migrationVersion]
+    ['20261206084554', '20261206084558', migrationVersion, lifecycleVersion]
   )
   assert.equal(
     (await pool.query('SELECT count(*)::int AS count FROM public.campaigns')).rows[0].count,
@@ -135,7 +137,7 @@ try {
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')) AS private
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'dm_hp'
   `)
-  assert.deepEqual(migrationPrivileges, [{ count: 7, private: true }])
+  assert.deepEqual(migrationPrivileges, [{ count: 10, private: true }])
   await pool.query(
     `INSERT INTO auth.users (id, email, raw_user_meta_data)
     VALUES ($1,'hp-fixture@example.invalid','{"username":"hp-fixture"}')`,
@@ -349,6 +351,161 @@ try {
   assert.ok(!staleSheet.ok)
   assert.equal((await staleSheet.json()).code, '40001')
 
+  const { rows: guards } = await pool.query(`
+    SELECT tgenabled FROM pg_trigger
+    WHERE tgname IN ('p03_token_write_guard', 'p03_character_write_guard') ORDER BY tgname
+  `)
+  assert.deepEqual(guards, [{ tgenabled: 'D' }, { tgenabled: 'D' }])
+  await pool.query(
+    await readFile(
+      new URL('../../supabase/verification/enable_coordinated_hp_guards.sql', import.meta.url),
+      'utf8'
+    )
+  )
+  const playerToken = { token: player.jwt, method: 'PATCH' }
+  const forbiddenToken = await request(
+    '/rest/v1/tokens?id=eq.' + tokens[0],
+    { hp_current: 1 },
+    playerToken
+  )
+  assert.equal(forbiddenToken.status, 403)
+  assert.equal((await forbiddenToken.json()).code, '42501')
+  const forbiddenSheet = await request(
+    '/rest/v1/characters?id=eq.' + character,
+    { data_json: expected },
+    playerToken
+  )
+  assert.equal(forbiddenSheet.status, 403)
+  assert.equal((await forbiddenSheet.json()).code, '42501')
+  const legacy = await pool.query(`
+    SELECT has_function_privilege('authenticated',
+      'public.apply_token_hp_atomic(uuid,uuid,integer,text,integer)', 'EXECUTE') AS callable
+  `)
+  assert.equal(legacy.rows[0].callable, false)
+  const move = await request('/rest/v1/tokens?id=eq.' + tokens[0], { x: 8 }, playerToken)
+  assert.equal(move.status, 204)
+  assert.equal(
+    (await pool.query('SELECT x FROM public.tokens WHERE id = $1', [tokens[0]])).rows[0].x,
+    8
+  )
+  const notesOnly = { ...next, notes: 'updated without changing HP' }
+  const note = await request(
+    '/rest/v1/rpc/update_character_data_cas',
+    {
+      p_character_id: character,
+      p_campaign_id: campaign,
+      p_expected: next,
+      p_next: notesOnly,
+    },
+    { token: player.jwt }
+  )
+  assert.equal(note.status, 200)
+  assert.equal(await note.json(), true)
+  await assertHp(9, 22, notesOnly.notes)
+
+  await pool.query('UPDATE public.campaigns SET owner_id = $1 WHERE id = $2', [master.id, campaign])
+  await pool.query(
+    `
+    INSERT INTO public.characters(id,campaign_id,user_id,name,data_json)
+    VALUES ($1,$2,$3,'Second fixture','{"hp":{"current":4,"max":12}}')
+  `,
+    [id(11), campaign, master.id]
+  )
+  const create = (user, target) =>
+    request(
+      '/rest/v1/rpc/p03_create_token',
+      {
+        p_scene_id: scenes[0],
+        p_token: {
+          name: 'Linked fixture',
+          character_id: target,
+          owner_id: outsider.id,
+          x: 3,
+          y: 4,
+          hp_current: 1,
+          hp_max: 2,
+        },
+      },
+      { token: user.jwt }
+    )
+  assert.equal((await create(player, id(11))).status, 403)
+  const lifecycleLocker = await pool.connect()
+  let lifecycleRequests = []
+  let created
+  try {
+    await lifecycleLocker.query('BEGIN')
+    await lifecycleLocker.query('SELECT id FROM public.characters WHERE id = $1 FOR UPDATE', [
+      character,
+    ])
+    lifecycleRequests = [create(player, character), apply(player, 0, 3)]
+    for (const pending of lifecycleRequests) pending.catch(() => {})
+    let waiting = 0
+    for (let attempt = 0; attempt < 80 && waiting !== 2; attempt++) {
+      const { rows } = await pool.query(`
+        SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND query ~ 'p03_(create_token|apply_token_hp)'
+      `)
+      waiting = rows[0].count
+      if (waiting !== 2) await setTimeout(50)
+    }
+    assert.equal(waiting, 2, 'The token insert and damage must overlap on the character lock')
+    await assertHp(9, 22, notesOnly.notes)
+    await lifecycleLocker.query('COMMIT')
+    const responses = await Promise.all(lifecycleRequests)
+    created = responses[0]
+    assert.equal(responses[1].status, 200)
+    assert.equal(await responses[1].json(), 6)
+  } finally {
+    await lifecycleLocker.query('ROLLBACK')
+    lifecycleLocker.release()
+    await Promise.allSettled(lifecycleRequests)
+  }
+  assert.equal(created.status, 200)
+  const linkedId = await created.json()
+  const readLink = async () =>
+    (
+      await pool.query(
+        `
+    SELECT character_id, owner_id, hp_current, hp_max FROM public.tokens WHERE id = $1
+  `,
+        [linkedId]
+      )
+    ).rows
+  assert.deepEqual(await readLink(), [
+    { character_id: character, owner_id: player.id, hp_current: 6, hp_max: 22 },
+  ])
+  const changeLink = (user, from, to, remove = false) =>
+    request(
+      '/rest/v1/rpc/p03_change_token_link',
+      {
+        p_token_id: linkedId,
+        p_scene_id: scenes[0],
+        p_expected_character_id: from,
+        p_character_id: to,
+        p_delete: remove,
+      },
+      { token: user.jwt }
+    )
+  assert.equal((await changeLink(player, character, id(11))).status, 403)
+  assert.equal((await changeLink(master, character, id(11))).status, 200)
+  assert.deepEqual(await readLink(), [
+    { character_id: id(11), owner_id: player.id, hp_current: 4, hp_max: 12 },
+  ])
+  const staleLink = await changeLink(master, character, null)
+  assert.ok(!staleLink.ok)
+  assert.equal((await staleLink.json()).code, '40001')
+  assert.equal((await changeLink(master, id(11), null)).status, 200)
+  assert.deepEqual(await readLink(), [
+    { character_id: null, owner_id: player.id, hp_current: 4, hp_max: 12 },
+  ])
+  assert.equal((await changeLink(master, null, character)).status, 200)
+  assert.equal((await changeLink(master, character, null, true)).status, 200)
+  assert.deepEqual(await readLink(), [])
+  await assertHp(6, 22, notesOnly.notes)
+  console.log(
+    'Token lifecycle: authorized creation, relink, unlink and deletion; legacy HP writes blocked with guards enabled'
+  )
+
   await pool.query(
     await readFile(
       new URL('../../supabase/verification/revert_coordinated_hp.sql', import.meta.url),
@@ -358,10 +515,15 @@ try {
   const { rows: rollback } = await pool.query(`
     SELECT to_regnamespace('dm_hp') AS helpers,
       to_regprocedure('public.p03_apply_token_hp(uuid,uuid,integer,text,integer)') AS token_rpc,
-      to_regprocedure('public.p03_save_character_hp(uuid,uuid,jsonb,jsonb)') AS sheet_rpc
+      to_regprocedure('public.p03_save_character_hp(uuid,uuid,jsonb,jsonb)') AS sheet_rpc,
+      to_regprocedure('public.p03_create_token(uuid,jsonb)') AS create_rpc,
+      has_function_privilege('authenticated',
+        'public.apply_token_hp_atomic(uuid,uuid,integer,text,integer)', 'EXECUTE') AS legacy_callable
   `)
-  assert.deepEqual(rollback, [{ helpers: null, token_rpc: null, sheet_rpc: null }])
-  await assertHp(9, 22, next.notes)
+  assert.deepEqual(rollback, [
+    { helpers: null, token_rpc: null, sheet_rpc: null, create_rpc: null, legacy_callable: true },
+  ])
+  await assertHp(6, 22, notesOnly.notes)
   console.log(
     'Versioned HP migration: authenticated sheet save, stale and foreign save denial, and rollback verified'
   )
