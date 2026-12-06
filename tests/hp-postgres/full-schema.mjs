@@ -5,6 +5,8 @@ import { setTimeout } from 'node:timers/promises'
 import pg from 'pg'
 
 const status = JSON.parse(await readFile(process.argv[2], 'utf8'))
+const migrationVersion = process.argv[3]
+assert.match(migrationVersion, /^\d{14}$/)
 const url = new URL(status.DB_URL)
 assert.equal(url.protocol, 'postgresql:')
 assert.ok(['localhost', '127.0.0.1'].includes(url.hostname))
@@ -71,19 +73,23 @@ const damage = async (client, token, amount) =>
   (await client.query("SELECT hp_lab.coordinated_linked_hp($1,$2,'damage') AS hp", [token, amount]))
     .rows[0].hp
 
-async function assertHp(value) {
+async function assertHp(value, max = 20, notes = 'retain') {
   const { rows } = await pool.query(
     `SELECT character.data_json, ARRAY(
        SELECT token.hp_current FROM public.tokens token
        WHERE token.character_id = character.id ORDER BY token.id
-     ) AS token_hp
+     ) AS token_hp, ARRAY(
+       SELECT token.hp_max FROM public.tokens token
+       WHERE token.character_id = character.id ORDER BY token.id
+     ) AS token_max
      FROM public.characters character WHERE character.id = $1`,
     [character]
   )
   assert.deepEqual(rows, [
     {
-      data_json: { hp: { current: value, max: 20 }, notes: 'retain' },
+      data_json: { hp: { current: value, max }, notes },
       token_hp: [value, value],
+      token_max: [max, max],
     },
   ])
 }
@@ -105,7 +111,7 @@ try {
     (
       await pool.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')
     ).rows.map(({ version }) => version),
-    ['20261206084554', '20261206084558']
+    ['20261206084554', '20261206084558', migrationVersion]
   )
   assert.equal(
     (await pool.query('SELECT count(*)::int AS count FROM public.campaigns')).rows[0].count,
@@ -119,7 +125,17 @@ try {
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')) AS private
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hp_lab'
   `)
-  assert.deepEqual(privileges, [{ count: 10, private: true }])
+  assert.deepEqual(privileges, [{ count: 9, private: true }])
+  const { rows: migrationPrivileges } = await pool.query(`
+    SELECT count(*)::int AS count,
+      bool_and(NOT p.prosecdef
+        AND NOT has_schema_privilege('authenticated', n.oid, 'USAGE')
+        AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE')) AS private
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'dm_hp'
+  `)
+  assert.deepEqual(migrationPrivileges, [{ count: 7, private: true }])
   await pool.query(
     `INSERT INTO auth.users (id, email, raw_user_meta_data)
     VALUES ($1,'hp-fixture@example.invalid','{"username":"hp-fixture"}')`,
@@ -304,6 +320,50 @@ try {
   await assertHp(6)
   console.log(
     'Authenticated HP RPC: two overlapping player requests, committed Realtime events, role and scene denials, stale edit protection, and standalone DM healing'
+  )
+
+  await pool.query('UPDATE public.characters SET user_id = $1 WHERE id = $2', [
+    player.id,
+    character,
+  ])
+  const expected = { hp: { current: 6, max: 20 }, notes: 'retain' }
+  const next = { hp: { current: 9, max: 22 }, notes: 'saved on sheet' }
+  const sheet = (actor) =>
+    request(
+      '/rest/v1/rpc/p03_save_character_hp',
+      {
+        p_character_id: character,
+        p_campaign_id: campaign,
+        p_expected: expected,
+        p_next: next,
+      },
+      { token: actor.jwt }
+    )
+  const deniedSheet = await sheet(outsider)
+  assert.equal(deniedSheet.status, 403)
+  const saved = await sheet(player)
+  assert.equal(saved.status, 200)
+  assert.equal(await saved.json(), true)
+  await assertHp(9, 22, next.notes)
+  const staleSheet = await sheet(player)
+  assert.ok(!staleSheet.ok)
+  assert.equal((await staleSheet.json()).code, '40001')
+
+  await pool.query(
+    await readFile(
+      new URL('../../supabase/verification/revert_coordinated_hp.sql', import.meta.url),
+      'utf8'
+    )
+  )
+  const { rows: rollback } = await pool.query(`
+    SELECT to_regnamespace('dm_hp') AS helpers,
+      to_regprocedure('public.p03_apply_token_hp(uuid,uuid,integer,text,integer)') AS token_rpc,
+      to_regprocedure('public.p03_save_character_hp(uuid,uuid,jsonb,jsonb)') AS sheet_rpc
+  `)
+  assert.deepEqual(rollback, [{ helpers: null, token_rpc: null, sheet_rpc: null }])
+  await assertHp(9, 22, next.notes)
+  console.log(
+    'Versioned HP migration: authenticated sheet save, stale and foreign save denial, and rollback verified'
   )
 } finally {
   await pool.end()

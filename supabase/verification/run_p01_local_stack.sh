@@ -21,6 +21,7 @@ verification_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 migrations_dir="$verification_dir/../baseline/migrations"
 baseline="$migrations_dir/20261206084554_p01_dev_schema_baseline.sql"
 upgrade="$migrations_dir/20261206084558_p01_reconcile_storage_and_templates.sql"
+hp_migration="$verification_dir/../migrations/20261206115055_coordinated_token_hp.sql"
 docker info --format '{{.ServerVersion}}' >/dev/null
 lab_dir="$(mktemp -d "${TMPDIR:-/tmp}/p01-replay-XXXXXXXX")"
 lab_id="$(basename -- "$lab_dir")"
@@ -77,6 +78,7 @@ if [[ "$1" == --git || "$1" == --git-baseline ]]; then
   mkdir -p "$lab_dir/supabase/migrations"
   cp -- "$baseline" "$lab_dir/supabase/migrations/"
   if [[ "$1" == --git ]]; then cp -- "$upgrade" "$lab_dir/supabase/migrations/"; fi
+  if [[ "$verify_hp" == true ]]; then cp -- "$hp_migration" "$lab_dir/supabase/migrations/"; fi
 fi
 
 if docker container inspect "$db_container" >/dev/null 2>&1; then
@@ -125,6 +127,11 @@ else
       version="${upgrade##*/}"
       expected+=$'\n'"${version%%_*}"
     fi
+    if [[ "$verify_hp" == true ]]; then
+      hp_version="${hp_migration##*/}"
+      hp_version="${hp_version%%_*}"
+      expected+=$'\n'"$hp_version"
+    fi
     if [[ "$applied" != "$expected" ]]; then
       echo 'Unexpected migration ledger in the disposable Git replay' >&2
       exit 1
@@ -141,12 +148,8 @@ else
       echo "SET hp_lab.isolated = 'disposable-supabase-stack';"
       cat "$hp_tests/coordinated-damage.sql"
     } | local_psql -q
-    {
-      echo "SET hp_lab.isolated = 'disposable-supabase-stack';"
-      cat "$hp_tests/authenticated-hp.sql"
-    } | local_psql -q
     cli status -o json > "$lab_dir/status.json"
-    node "$hp_tests/full-schema.mjs" "$lab_dir/status.json" >&2
+    node "$hp_tests/full-schema.mjs" "$lab_dir/status.json" "$hp_version" >&2
   fi
   {
     echo 'SET search_path = pg_catalog;'

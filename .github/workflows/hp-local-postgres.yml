@@ -9,6 +9,7 @@ on:
       - src/lib/dnd/**
       - src/lib/types.ts
       - supabase/baseline/migrations/**
+      - supabase/migrations/*_coordinated_token_hp.sql
       - supabase/verification/run_p01_local_stack.sh
       - package-lock.json
       - tsconfig.json
