@@ -28,7 +28,9 @@ function rig(
   const reads = {
     select: () => reads,
     eq: () => reads,
-    single: async () => ({ data: { user_id: 'owner', data_json: data, name: 'Test' } }),
+    single: async () => ({
+      data: { user_id: 'owner', data_json: data, name: 'Test', updated_at: 'reviewed-version' },
+    }),
   }
   const db = {
     auth: { getUser: async () => ({ data: { user: authorized ? { id: 'owner' } : null } }) },
@@ -64,6 +66,32 @@ function rig(
   }, exports)
   return { actions: exports as typeof import('../src/lib/actions/characters'), writes, events }
 }
+
+test('explicit repair checks the sheet version and writes through the atomic HP API', async () => {
+  const data = {
+    ...types.createEmptyCharacterData(),
+    hp: { current: 'D101', max: 'D101', temp: 3 },
+  }
+  const values = { current: 7, max: 10, temp: 3 }
+  const r = rig(data)
+  assert.ok('error' in (await r.actions.repairCharacterHP('character', 'campaign', 'old', values)))
+  assert.deepEqual(r.writes, [])
+  assert.deepEqual(
+    await r.actions.repairCharacterHP('character', 'campaign', 'reviewed-version', values),
+    { success: true }
+  )
+  assert.deepEqual(r.writes, [
+    {
+      kind: 'p03_save_character_hp',
+      args: {
+        p_character_id: 'character',
+        p_campaign_id: 'campaign',
+        p_expected: data,
+        p_next: { ...data, hp: values },
+      },
+    },
+  ])
+})
 
 test('create/full JSON/manual HP actions reject corrupt HP before INSERT or RPC', async () => {
   for (const invalid of [

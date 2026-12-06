@@ -462,7 +462,10 @@ export const en: Dictionary = {
   'characters.hp.invalidDescription':
     'Saved HP are invalid. Health changes, leveling up, rests, and spell and inventory saves are paused.',
   'characters.hp.recoveryHint':
-    'Download a character backup and confirm current, maximum and temporary HP with the owner and GM. Saved data have not changed. Refresh the sheet after correction.',
+    'Download a character backup and confirm current, maximum and temporary HP with the owner or GM. Sheet editors can save the confirmed values here.',
+  'characters.hp.repair': 'Save confirmed HP',
+  'characters.hp.repairInvalid': 'Enter whole numbers. Current HP must be between zero and maximum HP.',
+  'characters.hp.repairSaved': 'Character HP restored',
   'characters.hp.savedValues': 'View saved HP',
   'characters.hp.current': 'Current HP',
   'characters.hp.max': 'Maximum HP',

@@ -467,6 +467,10 @@ export async function updateCharacterHP(...args: unknown[]) {
   lab.characterActions.push({ name: 'updateCharacterHP', args })
   return { error: 'Offline character action boundary' }
 }
+export async function repairCharacterHP(...args: unknown[]) {
+  lab.characterActions.push({ name: 'repairCharacterHP', args })
+  return { error: 'Offline character action boundary' }
+}
 
 async function sessionAction(name: string, args: unknown[]) {
   lab.sessionActions.push({ name, args })

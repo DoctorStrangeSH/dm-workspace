@@ -212,6 +212,7 @@ BEGIN
     locked_hp record;
     next_hp record;
     next_temp jsonb;
+    old_hp_valid boolean;
     changed integer;
   BEGIN
     IF target_character_id IS NULL OR target_campaign_id IS NULL
@@ -221,15 +222,35 @@ BEGIN
       RAISE EXCEPTION 'Invalid character save' USING ERRCODE = '22023';
     END IF;
 
-    SELECT * INTO STRICT locked_hp
-    FROM dm_hp.lock_linked_hp(target_character_id, target_campaign_id);
-
-    IF NOT EXISTS (
-      SELECT 1 FROM public.characters
-      WHERE id = target_character_id AND campaign_id = target_campaign_id
-        AND data_json = expected_data
-    ) THEN
+    PERFORM 1 FROM public.characters
+    WHERE id = target_character_id AND campaign_id = target_campaign_id
+      AND data_json = expected_data FOR UPDATE;
+    IF NOT FOUND THEN
       RAISE EXCEPTION 'Character changed; reload before saving' USING ERRCODE = '40001';
+    END IF;
+
+    BEGIN
+      SELECT current_hp <= max_hp AND max_hp > 0 INTO STRICT old_hp_valid
+      FROM dm_hp.read_hp_pair(expected_data -> 'hp');
+    EXCEPTION WHEN invalid_parameter_value THEN
+      old_hp_valid := false;
+    END;
+    IF old_hp_valid THEN
+      SELECT * INTO STRICT locked_hp FROM dm_hp.lock_linked_hp(target_character_id, target_campaign_id);
+    ELSE
+      SELECT NULL::integer AS current_hp, NULL::integer AS max_hp, ARRAY(
+        SELECT id FROM public.tokens WHERE character_id = target_character_id ORDER BY id FOR UPDATE
+      ) AS token_ids INTO locked_hp;
+      IF EXISTS (
+        SELECT 1 FROM public.tokens AS token
+        LEFT JOIN public.scenes AS scene ON scene.id = token.scene_id AND scene.campaign_id = target_campaign_id
+        WHERE token.id = ANY(locked_hp.token_ids) AND (
+          token.hp_current IS NOT NULL OR token.hp_max IS NOT NULL
+          OR token.campaign_id IS DISTINCT FROM target_campaign_id OR scene.id IS NULL
+        )
+      ) THEN
+        RAISE EXCEPTION 'Recorded token HP needs reconciliation' USING ERRCODE = '40001';
+      END IF;
     END IF;
 
     SELECT * INTO STRICT next_hp FROM dm_hp.read_hp_pair(next_data -> 'hp');
@@ -255,7 +276,8 @@ BEGIN
       RAISE EXCEPTION 'Character save incomplete' USING ERRCODE = '40001';
     END IF;
 
-    IF next_hp.current_hp <> locked_hp.current_hp OR next_hp.max_hp <> locked_hp.max_hp THEN
+    IF ROW(next_hp.current_hp, next_hp.max_hp) IS DISTINCT FROM ROW(locked_hp.current_hp, locked_hp.max_hp)
+       AND cardinality(locked_hp.token_ids) > 0 THEN
       UPDATE public.tokens SET hp_current = next_hp.current_hp, hp_max = next_hp.max_hp
       WHERE id = ANY(locked_hp.token_ids);
       GET DIAGNOSTICS changed = ROW_COUNT;

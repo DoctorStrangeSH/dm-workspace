@@ -351,6 +351,34 @@ try {
   assert.ok(!staleSheet.ok)
   assert.equal((await staleSheet.json()).code, '40001')
 
+  const invalidSheet = { ...next, hp: { current: 'D101', max: 'D101' } }
+  await pool.query('UPDATE public.characters SET data_json = $1 WHERE id = $2', [
+    invalidSheet,
+    character,
+  ])
+  const recover = () =>
+    request(
+      '/rest/v1/rpc/p03_save_character_hp',
+      {
+        p_character_id: character,
+        p_campaign_id: campaign,
+        p_expected: invalidSheet,
+        p_next: next,
+      },
+      { token: player.jwt }
+    )
+  const disputed = await recover()
+  assert.ok(!disputed.ok)
+  assert.equal((await disputed.json()).code, '40001')
+  await pool.query(
+    'UPDATE public.tokens SET hp_current = NULL, hp_max = NULL WHERE character_id = $1',
+    [character]
+  )
+  const repaired = await recover()
+  assert.equal(repaired.status, 200)
+  assert.equal(await repaired.json(), true)
+  await assertHp(9, 22, next.notes)
+
   const { rows: guards } = await pool.query(`
     SELECT tgenabled FROM pg_trigger
     WHERE tgname IN ('p03_token_write_guard', 'p03_character_write_guard') ORDER BY tgname

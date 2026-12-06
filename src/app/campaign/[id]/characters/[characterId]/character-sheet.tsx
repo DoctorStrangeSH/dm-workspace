@@ -368,7 +368,7 @@ export default function CharacterSheet({
         </div>
       </Card>
 
-      {!hp && <HPValidationNotice character={character} />}
+      {!hp && <HPValidationNotice character={character} canEdit={canEdit} />}
 
       <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0">
