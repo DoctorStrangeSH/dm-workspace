@@ -2,12 +2,20 @@
 # Starts and destroys a fresh Docker project. Accepts no database URL or project ref.
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-  echo 'Usage: run_p01_local_stack.sh <schema-export.zip|--synthetic>' >&2
+reconciled=false
+if [[ "${1:-}" == --reconciled ]]; then
+  reconciled=true
+  shift
+fi
+if [[ $# -ne 1 ]] || [[ "$reconciled" == true && "$1" == --* ]]; then
+  echo 'Usage: run_p01_local_stack.sh [--reconciled] <schema-export.zip> | --synthetic | --git-baseline | --git' >&2
   exit 2
 fi
 
 verification_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+migrations_dir="$verification_dir/../baseline/migrations"
+baseline="$migrations_dir/20261206084554_p01_dev_schema_baseline.sql"
+upgrade="$migrations_dir/20261206084558_p01_reconcile_storage_and_templates.sql"
 docker info --format '{{.ServerVersion}}' >/dev/null
 lab_dir="$(mktemp -d "${TMPDIR:-/tmp}/p01-replay-XXXXXXXX")"
 lab_id="$(basename -- "$lab_dir")"
@@ -25,17 +33,24 @@ cleanup() {
 trap cleanup EXIT
 
 archive="$1"
-if [[ "$archive" == --synthetic ]]; then
-  archive="$lab_dir/synthetic.zip"
-  python3 "$verification_dir/make_p01_ci_snapshot.py" "$archive"
+if [[ "$archive" != --git && "$archive" != --git-baseline ]]; then
+  if [[ "$archive" == --synthetic ]]; then
+    archive="$lab_dir/synthetic.zip"
+    python3 "$verification_dir/make_p01_ci_snapshot.py" "$archive"
+  fi
+  python3 "$verification_dir/assemble_p01_snapshot.py" --local-stack "$archive" > "$lab_dir/replay.sql"
 fi
-python3 "$verification_dir/assemble_p01_snapshot.py" --local-stack "$archive" > "$lab_dir/replay.sql"
 
 cli init >&2
 # CLI 3.5 defaults the classic project ID to the fresh work directory's basename.
 if ! grep -Fxq "  \"project_id\": \"$lab_id\"," "$lab_dir/supabase/config.jsonc"; then
   echo 'Unexpected disposable Supabase project ID' >&2
   exit 1
+fi
+if [[ "$1" == --git || "$1" == --git-baseline ]]; then
+  mkdir -p "$lab_dir/supabase/migrations"
+  cp -- "$baseline" "$lab_dir/supabase/migrations/"
+  if [[ "$1" == --git ]]; then cp -- "$upgrade" "$lab_dir/supabase/migrations/"; fi
 fi
 
 if docker container inspect "$db_container" >/dev/null 2>&1; then
@@ -49,26 +64,46 @@ local_psql() {
   docker exec -i -e PGPASSWORD=postgres "$db_container" \
     psql -h 127.0.0.1 -U postgres -d postgres -X -v ON_ERROR_STOP=1 "$@"
 }
-guard_result="$lab_dir/guard.log"
-if local_psql < "$lab_dir/replay.sql" > "$guard_result" 2>&1; then
-  echo 'Expected replay guard to reject an unmarked database' >&2
-  exit 1
+if [[ -f "$lab_dir/replay.sql" ]]; then
+  guard_result="$lab_dir/guard.log"
+  if local_psql < "$lab_dir/replay.sql" > "$guard_result" 2>&1; then
+    echo 'Expected replay guard to reject an unmarked database' >&2
+    exit 1
+  fi
+  if ! grep -Fq 'P-01 replay requires a disposable-supabase-stack' "$guard_result"; then
+    cat "$guard_result" >&2
+    exit 1
+  fi
+  {
+    echo "SET dm_workspace.p01_replay = 'disposable-supabase-stack';"
+    cat "$lab_dir/replay.sql"
+    if [[ "$reconciled" == true ]]; then
+      echo 'BEGIN;'
+      cat "$upgrade"
+      echo 'COMMIT;'
+    fi
+    echo "NOTIFY pgrst, 'reload schema';"
+  } | local_psql -q
 fi
-if ! grep -Fq 'P-01 replay requires a disposable-supabase-stack' "$guard_result"; then
-  cat "$guard_result" >&2
-  exit 1
-fi
-{
-  echo "SET dm_workspace.p01_replay = 'disposable-supabase-stack';"
-  cat "$lab_dir/replay.sql"
-  echo "NOTIFY pgrst, 'reload schema';"
-} | local_psql -q
 
 if [[ "$1" == --synthetic ]]; then
   status_file="$lab_dir/status.json"
   cli status -o json > "$status_file"
   node "$verification_dir/p01_stack_smoke.mjs" "$status_file"
 else
+  if [[ "$1" == --git || "$1" == --git-baseline ]]; then
+    applied="$(local_psql -qAtc 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')"
+    expected="${baseline##*/}"
+    expected="${expected%%_*}"
+    if [[ "$1" == --git ]]; then
+      version="${upgrade##*/}"
+      expected+=$'\n'"${version%%_*}"
+    fi
+    if [[ "$applied" != "$expected" ]]; then
+      echo 'Unexpected migration ledger in the disposable Git replay' >&2
+      exit 1
+    fi
+  fi
   local_psql -q < "$verification_dir/p01_stack_archive_checks.sql"
   {
     echo 'SET search_path = pg_catalog;'

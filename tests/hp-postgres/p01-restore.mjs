@@ -82,28 +82,6 @@ try {
   } finally {
     await db.query('ROLLBACK')
   }
-  const tokenArtSql = await migration('20261114073437_private_token_art.sql')
-  await db.query('BEGIN')
-  try {
-    await db.query(tokenArtSql)
-    const bucket = await db.query(`
-      SELECT public, file_size_limit::integer AS size, allowed_mime_types AS types
-      FROM storage.buckets WHERE id = 'token-art'
-    `)
-    assert.deepEqual(bucket.rows, [
-      { public: false, size: 2097152, types: ['image/png', 'image/jpeg', 'image/webp'] },
-    ])
-    const policies = await db.query(`
-      SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
-      AND policyname IN ('Read current visible token art', 'Upload own token art') ORDER BY policyname
-    `)
-    assert.deepEqual(policies.rows, [
-      { policyname: 'Read current visible token art', cmd: 'SELECT' },
-      { policyname: 'Upload own token art', cmd: 'INSERT' },
-    ])
-  } finally {
-    await db.query('ROLLBACK')
-  }
   const dm = '00000000-0000-4000-8000-000000000001'
   const player = '00000000-0000-4000-8000-000000000002'
   const other = '00000000-0000-4000-8000-000000000003'
@@ -158,8 +136,86 @@ try {
       expected
     )
   }
+  await db.query('RESET ROLE')
+  const upgrade = await readFile(
+    new URL(
+      '../../supabase/baseline/migrations/20261206084558_p01_reconcile_storage_and_templates.sql',
+      import.meta.url
+    ),
+    'utf8'
+  )
+  await db.query('BEGIN')
+  try {
+    const builtinId = '00000000-0000-4000-8000-000000000021'
+    const customId = '00000000-0000-4000-8000-000000000022'
+    await db.query(
+      `
+      INSERT INTO public.entity_templates (id,campaign_id,type,name,description,data_json,is_builtin)
+      VALUES ($1,NULL,'npc','Builtin',NULL,NULL,true),
+             ($2,$3,'quest','DM template','Keep this','{"goal":"keep"}',false)
+    `,
+      [builtinId, customId, campaign]
+    )
+    await db.query('SAVEPOINT invalid_template')
+    await db.query("UPDATE public.entity_templates SET data_json = '[]' WHERE id = $1", [customId])
+    await assert.rejects(() => db.query(upgrade), /Template data needs review/)
+    await db.query('ROLLBACK TO invalid_template')
+    await db.query(upgrade)
+    const bucket = await db.query(`
+      SELECT public, file_size_limit::integer AS size, allowed_mime_types AS types
+      FROM storage.buckets WHERE id = 'token-art'
+    `)
+    assert.deepEqual(bucket.rows, [
+      { public: false, size: 2097152, types: ['image/png', 'image/jpeg', 'image/webp'] },
+    ])
+    const policies = await db.query(`
+      SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+      AND policyname IN ('Read current visible token art', 'Upload own token art') ORDER BY policyname
+    `)
+    assert.deepEqual(policies.rows, [
+      { policyname: 'Read current visible token art', cmd: 'SELECT' },
+      { policyname: 'Upload own token art', cmd: 'INSERT' },
+    ])
+    const values = await db.query(
+      'SELECT id, type, description, data_json FROM public.entity_templates ORDER BY id'
+    )
+    assert.deepEqual(values.rows, [
+      { id: builtinId, type: 'npc', description: '', data_json: {} },
+      { id: customId, type: 'quest', description: 'Keep this', data_json: { goal: 'keep' } },
+    ])
+    const names = await db.query('SELECT id, public FROM storage.buckets ORDER BY id')
+    assert.deepEqual(names.rows, [
+      { id: 'avatars', public: true },
+      { id: 'handouts', public: false },
+      { id: 'music', public: false },
+      { id: 'scene-maps', public: false },
+      { id: 'token-art', public: false },
+    ])
+    for (const [id, expected] of [
+      [dm, [builtinId, customId]],
+      [player, [builtinId]],
+      [other, [builtinId]],
+    ]) {
+      await db.query('SET LOCAL ROLE authenticated')
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [id])
+      const visible = await db.query('SELECT id FROM public.entity_templates ORDER BY id')
+      assert.deepEqual(
+        visible.rows.map((row) => row.id),
+        expected
+      )
+    }
+    await db.query('SAVEPOINT forbidden_update')
+    await assert.rejects(() => db.query("UPDATE public.entity_templates SET name = 'Modified'"), {
+      code: '42501',
+    })
+    await db.query('ROLLBACK TO forbidden_update')
+    await db.query('RESET ROLE; SET LOCAL ROLE anon')
+    await assert.rejects(() => db.query('SELECT * FROM public.entity_templates'), { code: '42501' })
+  } finally {
+    await db.query('ROLLBACK')
+  }
   console.error(
-    `Guard verified. Restored ${inventory.length} objects. Migration trials and recap role checks passed.`
+    `Guard verified. Restored ${inventory.length} objects. Recap roles, template reconciliation, and bucket bootstrap passed.`
   )
   console.log(JSON.stringify(inventory))
 } finally {

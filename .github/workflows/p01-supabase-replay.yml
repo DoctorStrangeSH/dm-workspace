@@ -7,6 +7,7 @@ on:
       - supabase/verification/assemble_p01_snapshot.py
       - supabase/verification/make_p01_ci_snapshot.py
       - supabase/verification/p01_stack_archive_checks.sql
+      - supabase/baseline/migrations/**
       - supabase/verification/p01_stack_smoke.mjs
       - supabase/verification/run_p01_local_stack.sh
 
@@ -34,3 +35,27 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install pglast==8.9
       - run: bash supabase/verification/run_p01_local_stack.sh --synthetic
+
+  git-replay:
+    name: Clean Supabase from Git (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [git-baseline, git]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Apply versioned migrations on a fresh Docker project
+        run: bash supabase/verification/run_p01_local_stack.sh --${{ matrix.mode }} > p01-inventory.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p01-inventory-${{ matrix.mode }}
+          path: p01-inventory.csv
+          if-no-files-found: error
+          retention-days: 7
