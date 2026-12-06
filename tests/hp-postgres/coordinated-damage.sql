@@ -3,9 +3,13 @@ BEGIN;
 
 DO $guard$
 BEGIN
-  IF current_database() !~ '^hp_lab_[a-f0-9]{16}$'
-     OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet
-     OR current_setting('hp_lab.isolated', true) IS DISTINCT FROM current_database()
+  IF inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet OR NOT COALESCE(
+    (current_database() ~ '^hp_lab_[a-f0-9]{16}$'
+      AND current_setting('hp_lab.isolated', true) = current_database())
+    OR (current_database() = 'postgres'
+      AND current_setting('hp_lab.isolated', true) = 'disposable-supabase-stack'),
+    false
+  )
   THEN
     RAISE EXCEPTION 'Refusing non-isolated HP candidate target';
   END IF;

@@ -8,6 +8,8 @@ on:
       - src/lib/actions/characters.ts
       - src/lib/dnd/**
       - src/lib/types.ts
+      - supabase/baseline/migrations/**
+      - supabase/verification/run_p01_local_stack.sh
       - package-lock.json
       - tsconfig.json
 
@@ -46,3 +48,17 @@ jobs:
           path: tests/hp-postgres/results/candidate.json
           if-no-files-found: warn
           retention-days: 14
+
+  full-schema:
+    name: Coordinated HP against the full Supabase schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix tests/hp-postgres --omit=optional --ignore-scripts --no-audit --no-fund
+      - run: bash supabase/verification/run_p01_local_stack.sh --verify-hp --git > /dev/null

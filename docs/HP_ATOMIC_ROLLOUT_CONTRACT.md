@@ -64,7 +64,9 @@ PostgreSQL conflicts to the existing character-save response.
 | State | Work | Acceptance |
 | --- | --- | --- |
 | Verified locally | Coordinated HP and application transitions | Isolated baseline and candidate suites pass, including standalone token races and concurrent long rest, level-up and natural 20. |
-| Open | P-01 schema baseline and review of the DEV migration | Restore the complete schema from Git. Verify the production-shaped migration, grants, direct writer restrictions and rollback in an isolated database. |
+| Merged | P-01 schema baseline | Restore the complete schema from Git using the versioned Supabase baseline. [PR #299](https://github.com/DoctorStrangeSH/dm-workspace/pull/299). |
+| CI verification | Candidate on the full Supabase schema | Two overlapping database sessions modify tokens in different scenes. Verify committed HP, rollback and prototype ACL on the complete schema. |
+| Open | Review of the DEV migration | Verify the proposed RPC grants, direct writer restrictions and rollback in an isolated database before any DEV cutover. |
 | Open | Authorized DEV cutover and application integration | Verify the installed function and ledger with a disposable fixture. Exercise two independently authenticated users, all callers and Realtime. |
 | Open | Release acceptance | Verify Preview, rollback and Production approval under the gates below. |
 
