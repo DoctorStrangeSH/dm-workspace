@@ -14,7 +14,7 @@ lab_id="$(basename -- "$lab_dir")"
 db_container="supabase_db_${lab_id}"
 stack_started=false
 cli() {
-  (cd -- "$lab_dir" && CI=1 npx --yes supabase@3.5.0 "$@")
+  (cd -- "$lab_dir" && CI=1 SUPABASE_EXPERIMENTAL_STACK=0 npx --yes supabase@3.5.0 --workdir "$lab_dir" "$@")
 }
 cleanup() {
   if [[ "$stack_started" == true ]]; then
@@ -31,7 +31,7 @@ if [[ "$archive" == --synthetic ]]; then
 fi
 python3 "$verification_dir/assemble_p01_snapshot.py" --local-stack "$archive" > "$lab_dir/replay.sql"
 
-SUPABASE_EXPERIMENTAL_STACK=0 cli init
+cli init >&2
 # CLI 3.5 defaults the classic project ID to the fresh work directory's basename.
 if ! grep -Fxq "  \"project_id\": \"$lab_id\"," "$lab_dir/supabase/config.jsonc"; then
   echo 'Unexpected disposable Supabase project ID' >&2
@@ -64,11 +64,12 @@ fi
   echo "NOTIFY pgrst, 'reload schema';"
 } | local_psql -q
 
-status_file="$lab_dir/status.json"
-cli status -o json > "$status_file"
 if [[ "$1" == --synthetic ]]; then
+  status_file="$lab_dir/status.json"
+  cli status -o json > "$status_file"
   node "$verification_dir/p01_stack_smoke.mjs" "$status_file"
 else
+  local_psql -q < "$verification_dir/p01_stack_archive_checks.sql"
   {
     echo 'SET search_path = pg_catalog;'
     cat "$verification_dir/p01_schema_inventory.sql"

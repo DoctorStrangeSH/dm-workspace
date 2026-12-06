@@ -6,6 +6,7 @@ on:
       - .github/workflows/p01-supabase-replay.yml
       - supabase/verification/assemble_p01_snapshot.py
       - supabase/verification/make_p01_ci_snapshot.py
+      - supabase/verification/p01_stack_archive_checks.sql
       - supabase/verification/p01_stack_smoke.mjs
       - supabase/verification/run_p01_local_stack.sh
 

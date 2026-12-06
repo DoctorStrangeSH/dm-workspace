@@ -29,7 +29,10 @@ try {
     GRANT USAGE ON SCHEMA auth TO authenticated, anon;
     CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, raw_user_meta_data jsonb);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
-      SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+      SELECT coalesce(
+        nullif(current_setting('request.jwt.claim.sub', true), ''),
+        nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+      )::uuid
     $$;
     CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$
       SELECT current_setting('request.jwt.claim.role', true)
@@ -39,6 +42,10 @@ try {
       SELECT current_setting('request.realtime.topic', true)
     $$;
     CREATE TABLE storage.objects (bucket_id text, name text);
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[]
+    );
     CREATE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
       SELECT string_to_array(name, '/')
     $$;
@@ -60,10 +67,46 @@ try {
   const inventory = (await db.query(inventorySql)).rows
   assert.equal(inventory.filter((x) => x.kind === 'relation').length, 34)
   assert.equal(inventory.filter((x) => x.kind === 'routine').length, 31)
+  await db.query('RESET search_path')
+  const archiveChecks = await readFile(
+    new URL('../../supabase/verification/p01_stack_archive_checks.sql', import.meta.url),
+    'utf8'
+  )
+  await db.query(archiveChecks)
+  const migration = (filename) =>
+    readFile(new URL(`../../supabase/migrations/${filename}`, import.meta.url), 'utf8')
+  const templatesSql = await migration('20261113125548_entity_templates.sql')
+  await db.query('BEGIN')
+  try {
+    await assert.rejects(() => db.query(templatesSql), { code: '42P07' })
+  } finally {
+    await db.query('ROLLBACK')
+  }
+  const tokenArtSql = await migration('20261114073437_private_token_art.sql')
+  await db.query('BEGIN')
+  try {
+    await db.query(tokenArtSql)
+    const bucket = await db.query(`
+      SELECT public, file_size_limit::integer AS size, allowed_mime_types AS types
+      FROM storage.buckets WHERE id = 'token-art'
+    `)
+    assert.deepEqual(bucket.rows, [
+      { public: false, size: 2097152, types: ['image/png', 'image/jpeg', 'image/webp'] },
+    ])
+    const policies = await db.query(`
+      SELECT policyname, cmd FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+      AND policyname IN ('Read current visible token art', 'Upload own token art') ORDER BY policyname
+    `)
+    assert.deepEqual(policies.rows, [
+      { policyname: 'Read current visible token art', cmd: 'SELECT' },
+      { policyname: 'Upload own token art', cmd: 'INSERT' },
+    ])
+  } finally {
+    await db.query('ROLLBACK')
+  }
   const dm = '00000000-0000-4000-8000-000000000001'
   const player = '00000000-0000-4000-8000-000000000002'
   const other = '00000000-0000-4000-8000-000000000003'
-  await db.query('RESET search_path')
   for (const [id, name] of [
     [dm, 'fixture-dm'],
     [player, 'fixture-player'],
@@ -115,7 +158,9 @@ try {
       expected
     )
   }
-  console.error(`Guard verified. Restored ${inventory.length} objects. Recap role checks passed.`)
+  console.error(
+    `Guard verified. Restored ${inventory.length} objects. Migration trials and recap role checks passed.`
+  )
   console.log(JSON.stringify(inventory))
 } finally {
   await lab.stop()
