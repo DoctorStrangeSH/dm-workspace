@@ -9,8 +9,8 @@ fi
 
 verification_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 docker info --format '{{.ServerVersion}}' >/dev/null
-lab_dir="$(mktemp -d)"
-lab_id="p01-$(basename -- "$lab_dir" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')"
+lab_dir="$(mktemp -d "${TMPDIR:-/tmp}/p01-replay-XXXXXXXX")"
+lab_id="$(basename -- "$lab_dir")"
 db_container="supabase_db_${lab_id}"
 stack_started=false
 cli() {
@@ -31,28 +31,12 @@ if [[ "$archive" == --synthetic ]]; then
 fi
 python3 "$verification_dir/assemble_p01_snapshot.py" --local-stack "$archive" > "$lab_dir/replay.sql"
 
-cli init
-# Supabase CLI versions support different local config formats. Use the emitted format.
-python3 - "$lab_dir/supabase" "$lab_id" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-directory, project_id = Path(sys.argv[1]), sys.argv[2]
-for name, pattern, replacement in (
-    ("config.jsonc", r'("project_id"\s*:\s*)"[^"]+"', rf'\g<1>"{project_id}"'),
-    ("config.toml", r'(?m)^([ \t]*project_id\s*=\s*)"[^"]+"', rf'\g<1>"{project_id}"'),
-):
-    path = directory / name
-    if path.is_file():
-        config, count = re.subn(pattern, replacement, path.read_text())
-        if count != 1:
-            raise SystemExit("Cannot set exactly one unique local project ID")
-        path.write_text(config)
-        break
-else:
-    raise SystemExit("Supabase CLI produced no recognized local configuration")
-PY
+SUPABASE_EXPERIMENTAL_STACK=0 cli init
+# CLI 3.5 defaults the classic project ID to the fresh work directory's basename.
+if ! grep -Fxq "  \"project_id\": \"$lab_id\"," "$lab_dir/supabase/config.jsonc"; then
+  echo 'Unexpected disposable Supabase project ID' >&2
+  exit 1
+fi
 
 if docker container inspect "$db_container" >/dev/null 2>&1; then
   echo "Disposable Supabase container name already exists" >&2
