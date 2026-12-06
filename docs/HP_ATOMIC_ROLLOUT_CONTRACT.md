@@ -67,8 +67,8 @@ PostgreSQL conflicts to the existing character-save response.
 | Merged | P-01 schema baseline | Restore the complete schema from Git using the versioned Supabase baseline. [PR #299](https://github.com/DoctorStrangeSH/dm-workspace/pull/299). |
 | CI verification | Candidate on the full Supabase schema | Two independently signed-in players call the experimental token RPC through PostgREST on a disposable stack. Verify overlapping requests, committed HP and Realtime records, rollback, and denied roles and scene mismatches. |
 | CI verification | Versioned token and character HP API | Apply the [migration](../supabase/migrations/20261206115055_coordinated_token_hp.sql) to the disposable full stack. Verify public RPC authorization, private helper grants, sheet saves, and [rollback](../supabase/verification/revert_coordinated_hp.sql). |
-| Draft integration | Combat and sheet actions | The map carries the original HP into manual edits. The new RPC path is behind `DM_WORKSPACE_COORDINATED_HP`, which defaults off while token lifecycle and direct-write restrictions are pending. |
-| Open | Coordinate remaining application writes | Connect token creation, removal and relinking. Restrict legacy database writers before enabling the new path. |
+| Draft integration | Combat, sheet and token lifecycle | Token creation, relinking and deletion coordinate with HP writes. The server-side switch `DM_WORKSPACE_COORDINATED_HP` defaults off. |
+| CI verification | Direct-write cutover | Enable the guards on the disposable database. Reject legacy direct HP writes and preserve ordinary movement and notes edits. Reject activation when any linked token already disagrees with its sheet. |
 | Open | Authorized DEV cutover and application integration | Verify the installed function and ledger with a disposable fixture. Exercise two independently authenticated users, all callers and Realtime. |
 | Open | Release acceptance | Verify Preview, rollback and Production approval under the gates below. |
 
@@ -84,3 +84,7 @@ PostgreSQL conflicts to the existing character-save response.
 - [ ] Explicit approval before Production migration or data mutation.
 
 Current decision: keep #182 and the stacked #160–#172 SQL/test drafts open for review; do not merge or apply them as a stack. Extract a clean main-based implementation only after DEV test prerequisites are ready.
+
+The lifecycle migration installs the guards disabled. [The cutover script](../supabase/verification/enable_coordinated_hp_guards.sql) takes the character and token table locks, checks linked HP, then enables both guards and revokes the old atomic HP grant in one transaction. Run it during the application switch on the verified target. Turn off the new application path before applying [the schema rollback](../supabase/verification/revert_coordinated_hp.sql).
+
+The read-only DEV check found four linked tokens. Two need review. One token has a different HP pair from its valid character sheet. The other has no token HP and the sheet contains non-numeric HP values. DB-wide activation refuses both cases without changing them.

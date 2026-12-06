@@ -356,12 +356,27 @@ try {
     WHERE tgname IN ('p03_token_write_guard', 'p03_character_write_guard') ORDER BY tgname
   `)
   assert.deepEqual(guards, [{ tgenabled: 'D' }, { tgenabled: 'D' }])
-  await pool.query(
-    await readFile(
-      new URL('../../supabase/verification/enable_coordinated_hp_guards.sql', import.meta.url),
-      'utf8'
-    )
+  const enableGuards = await readFile(
+    new URL('../../supabase/verification/enable_coordinated_hp_guards.sql', import.meta.url),
+    'utf8'
   )
+  await pool.query('UPDATE public.tokens SET hp_current = 8 WHERE id = $1', [tokens[0]])
+  const preflight = await pool.connect()
+  try {
+    await assert.rejects(
+      () => preflight.query(enableGuards),
+      /Resolve linked token HP discrepancies/
+    )
+  } finally {
+    await preflight.query('ROLLBACK')
+    preflight.release()
+  }
+  const guardAfterFailure = await pool.query(`
+    SELECT tgenabled FROM pg_trigger WHERE tgname = 'p03_token_write_guard'
+  `)
+  assert.deepEqual(guardAfterFailure.rows, [{ tgenabled: 'D' }])
+  await pool.query('UPDATE public.tokens SET hp_current = 9 WHERE id = $1', [tokens[0]])
+  await pool.query(enableGuards)
   const playerToken = { token: player.jwt, method: 'PATCH' }
   const forbiddenToken = await request(
     '/rest/v1/tokens?id=eq.' + tokens[0],
