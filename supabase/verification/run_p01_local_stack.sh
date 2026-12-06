@@ -105,6 +105,9 @@ else
     fi
   fi
   local_psql -q < "$verification_dir/p01_stack_archive_checks.sql"
+  if [[ "$1" == --git || "$reconciled" == true ]]; then
+    local_psql -q < "$verification_dir/p01_stack_upgrade_checks.sql"
+  fi
   {
     echo 'SET search_path = pg_catalog;'
     cat "$verification_dir/p01_schema_inventory.sql"

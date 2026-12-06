@@ -161,6 +161,11 @@ try {
     await assert.rejects(() => db.query(upgrade), /Template data needs review/)
     await db.query('ROLLBACK TO invalid_template')
     await db.query(upgrade)
+    const upgradeChecks = await readFile(
+      new URL('../../supabase/verification/p01_stack_upgrade_checks.sql', import.meta.url),
+      'utf8'
+    )
+    await db.query(upgradeChecks)
     const bucket = await db.query(`
       SELECT public, file_size_limit::integer AS size, allowed_mime_types AS types
       FROM storage.buckets WHERE id = 'token-art'
