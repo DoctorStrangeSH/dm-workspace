@@ -1,10 +1,10 @@
 'use client'
 
-import { useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeRaw from 'rehype-raw'
 import Link from 'next/link'
+import type { Element, Root, Text } from 'hast'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -12,59 +12,96 @@ interface Props {
   campaignId?: string
   entityMap?: Record<string, string>
   className?: string
+  openEntityInNewTab?: boolean
 }
 
-function preprocessWikilinks(text: string): string {
-  return text.replace(
-    /\[\[([^\]]+)\]\]/g,
-    (_match, name) => `<a data-entity="${name.trim()}" class="entity-link">${name.trim()}</a>`
-  )
+function rehypeWikilinks({
+  campaignId,
+  entityMap,
+  missingTitle,
+}: Pick<Props, 'campaignId' | 'entityMap'> & { missingTitle: string }) {
+  function transform(parent: Root | Element): void {
+    parent.children = parent.children.flatMap<(typeof parent.children)[number]>((node) => {
+      if (node.type === 'element' && !['a', 'code', 'pre'].includes(node.tagName)) {
+        transform(node)
+      }
+      if (node.type !== 'text') return [node]
+
+      const parts: (Text | Element)[] = []
+      let offset = 0
+      for (const match of node.value.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+        const name = match[1].trim()
+        if (!name) continue
+        if (match.index > offset) {
+          parts.push({ type: 'text', value: node.value.slice(offset, match.index) })
+        }
+        const entityId = entityMap && Object.hasOwn(entityMap, name) ? entityMap[name] : undefined
+        const href = campaignId && entityId ? `/campaign/${campaignId}/entities/${entityId}` : null
+        parts.push({
+          type: 'element',
+          tagName: href ? 'a' : 'span',
+          properties: href
+            ? { href, className: ['entity-link'] }
+            : { className: ['entity-link', 'entity-link-missing'], title: missingTitle },
+          children: [{ type: 'text', value: name }],
+        })
+        offset = match.index + match[0].length
+      }
+
+      if (parts.length === 0) return [node]
+      if (offset < node.value.length) parts.push({ type: 'text', value: node.value.slice(offset) })
+      return parts
+    })
+  }
+
+  return (tree: Root) => transform(tree)
 }
 
-export default function MarkdownPreview({ content, campaignId, entityMap, className }: Props) {
-  const processed = useMemo(() => preprocessWikilinks(content), [content])
+export default function MarkdownPreview({
+  content,
+  campaignId,
+  entityMap,
+  className,
+  openEntityInNewTab = false,
+}: Props) {
+  const t = useT()
 
   return (
     <div className={cn('prose max-w-none', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw]}
+        rehypePlugins={[
+          [
+            rehypeWikilinks,
+            { campaignId, entityMap, missingTitle: t('chapters.wikilink.missing') },
+          ],
+        ]}
+        skipHtml
         components={{
-          a: ({ node, children, href, ...rest }) => {
-            const entityName = (node?.properties?.['data-entity'] ||
-              node?.properties?.dataEntity) as string | undefined
-
-            if (entityName) {
-              const entityId = entityMap?.[entityName]
-
-              if (entityId && campaignId) {
-                return (
-                  <Link
-                    href={`/campaign/${campaignId}/entities/${entityId}`}
-                    className="entity-link"
-                    title={`Открыть: ${entityName}`}
-                  >
-                    {children}
-                  </Link>
-                )
-              }
-
+          a: ({ node: _node, children, href, className, ...rest }) => {
+            if (href && className === 'entity-link' && !openEntityInNewTab) {
               return (
-                <span className="entity-link entity-link-missing" title="Сущность не найдена">
+                <Link href={href} className={className}>
                   {children}
-                </span>
+                </Link>
               )
             }
 
             return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...rest}>
+              <a
+                href={href}
+                className={className}
+                target="_blank"
+                rel="noopener noreferrer"
+                {...rest}
+              >
                 {children}
               </a>
             )
           },
         }}
       >
-        {processed}
+        {content}
       </ReactMarkdown>
     </div>
   )

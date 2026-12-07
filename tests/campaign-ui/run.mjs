@@ -554,6 +554,41 @@ try {
     }
   )
   await scenario(
+    'chapter wikilinks open the entity from a mobile session and preserve the table',
+    { mobile: true, url: '/session?wikilinks' },
+    async (page) => {
+      await page.getByRole('button', { name: 'Глава', exact: true }).click()
+      const chapter = page.getByTestId('chapter')
+      const echo = chapter.getByRole('link', { name: '"Эхо" & маяк' })
+      await expect(echo).toHaveAttribute('href', '/campaign/test/entities/echo')
+      await expect(echo).toHaveAttribute('target', '_blank')
+      await expect(echo).toHaveAttribute('rel', 'noopener noreferrer')
+      await expect(chapter.getByRole('link', { name: 'Потерянная башня' })).toHaveCount(0)
+      await expect(chapter.getByTitle('Сущность не найдена')).toHaveText('Потерянная башня')
+      await expect(chapter.locator('code')).toHaveText('[[Луна]]')
+      await expect(chapter.getByRole('table').getByRole('link', { name: 'Луна' })).toBeVisible()
+      const popupPromise = page.waitForEvent('popup')
+      await echo.click()
+      const popup = await popupPromise
+      await expect(popup).toHaveURL(/\/campaign\/test\/entities\/echo$/)
+      await expect(page).toHaveURL(/\/session\?wikilinks$/)
+      await expect(chapter).toBeVisible()
+      await popup.close()
+    }
+  )
+  await scenario(
+    'chapter wikilinks retain in-app navigation and localize missing entities in the standalone preview',
+    { url: '/?screen=editor&readonly=true&wikilinks&lang=en' },
+    async (page) => {
+      const echo = page.getByRole('link', { name: '"Эхо" & маяк' })
+      await expect(echo).toHaveAttribute('href', '/campaign/test/entities/echo')
+      expect(await echo.getAttribute('target')).toBeNull()
+      await expect(page.getByTitle('Entity not found')).toHaveText('Потерянная башня')
+      await expect(page.locator('.prose details')).toHaveCount(0)
+      await expect(page.locator('code')).toHaveText('[[Луна]]')
+    }
+  )
+  await scenario(
     'desktop session focuses the map while keeping zoom, chapter and chat available',
     { url: '/session' },
     async (page) => {

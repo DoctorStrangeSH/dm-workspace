@@ -73,6 +73,14 @@ const sessionChapter: Chapter = {
   updated_at: '2026-10-29T07:00:00Z',
 }
 
+const chapterEntityMap = { '"Эхо" & маяк': 'echo', Луна: 'luna' }
+const wikilinkContent = [
+  '[[ "Эхо" & маяк ]] и [[Потерянная башня]].',
+  '`[[Луна]]`',
+  '<details><summary>Вставленный HTML</summary></details>',
+  '| Сущность | Состояние |\n| --- | --- |\n| [[Луна]] | Готова |',
+].join('\n\n')
+
 const hpFixtures: Record<string, unknown> = {
   missing: undefined,
   null: null,
@@ -652,7 +660,8 @@ function Fixture() {
                 campaignId="test"
                 chapterId="chapter"
                 chapterTitle="The observatory"
-                initialContent="The observatory"
+                initialContent={query.has('wikilinks') ? wikilinkContent : 'The observatory'}
+                entityMap={query.has('wikilinks') ? chapterEntityMap : undefined}
                 readOnly={query.get('readonly') === 'true'}
               />
             ) : session ? (
@@ -661,7 +670,12 @@ function Fixture() {
                   <SessionChapterPanel
                     campaignId="test"
                     chapters={[sessionChapter]}
-                    activeChapter={sessionChapter}
+                    activeChapter={
+                      query.has('wikilinks')
+                        ? { ...sessionChapter, content_md: wikilinkContent }
+                        : sessionChapter
+                    }
+                    entityMap={chapterEntityMap}
                   />
                 </div>
                 <div className="flex min-h-0 flex-col overflow-auto" data-testid="scene">

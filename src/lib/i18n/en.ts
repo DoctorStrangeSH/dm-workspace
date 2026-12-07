@@ -1600,6 +1600,7 @@ export const en: Dictionary = {
   'commands.action.items': 'Open item compendium',
   'commands.action.dmScreen': 'Open DM screen',
 
+  'chapters.wikilink.missing': 'Entity not found',
   'chapters.wikilink.create': 'Create "{name}"',
   'chapters.wikilink.createDetail': 'New entity',
   'chapters.wikilink.createInfo': '👤 Create a new entity with this name',

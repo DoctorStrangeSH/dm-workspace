@@ -8,7 +8,7 @@ import { EyeOff, Eye } from 'lucide-react'
 import ChapterEditorLazy from './chapter-editor-lazy'
 import { Breadcrumbs } from '@/components/breadcrumbs'
 import type { Chapter } from '@/lib/types'
-import type { EntitySuggestion } from '@/lib/codemirror/wikilink-completion'
+import { getChapterEntitySuggestions } from '@/lib/queries/chapter-entities'
 
 export default async function ChapterPage({
   params,
@@ -37,24 +37,8 @@ export default async function ChapterPage({
 
   if (!isDm && !ch.is_visible_to_players) notFound()
 
-  const entityQuery = supabase
-    .from('entities')
-    .select('id, name, type')
-    .eq('campaign_id', campaignId)
-    .order('name')
-  if (!isDm) entityQuery.eq('is_visible_to_players', true)
-  const { data: allEntities } = await entityQuery
-
-  const entityMap: Record<string, string> = {}
-  for (const e of allEntities ?? []) {
-    entityMap[e.name] = e.id
-  }
-
-  const entities: EntitySuggestion[] = (allEntities ?? []).map((e) => ({
-    id: e.id,
-    name: e.name,
-    type: e.type,
-  }))
+  const entities = await getChapterEntitySuggestions(campaignId, isDm)
+  const entityMap = Object.fromEntries(entities.map(({ name, id }) => [name, id]))
 
   return (
     <div className="max-w-6xl">
