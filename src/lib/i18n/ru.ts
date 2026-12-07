@@ -348,6 +348,8 @@ export const ru: Dictionary = {
   'chapters.empty.title': 'Пока нет ни одной главы',
   'chapters.empty.descriptionDm': 'Создай первую главу, чтобы начать писать приключение.',
   'chapters.empty.descriptionPlayer': 'ГМ пока не добавил главы.',
+  'chapters.updated': 'Обновлено:',
+  'chapters.visibleToPlayers': 'Видна игрокам',
   'chapters.hiddenFromPlayers': 'Скрыта от игроков',
   'chapters.hide': 'Скрыть от игроков',
   'chapters.show': 'Показать игрокам',

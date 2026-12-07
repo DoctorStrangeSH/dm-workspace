@@ -590,6 +590,35 @@ try {
       await expect(zoom).toHaveText(manualZoom)
     }
   )
+  for (const [lang, navLabel] of [
+    ['en', 'Quick navigation'],
+    ['ru', 'Быстрая навигация'],
+  ]) {
+    await scenario(
+      `mobile navigation fits every label in ${lang} at 320 px`,
+      { mobile: true, width: 320, url: `/?lang=${lang}` },
+      async (page) => {
+        const nav = page.getByRole('navigation', { name: navLabel })
+        await expect(nav.locator('a, button')).toHaveCount(5)
+        expect(
+          await nav.locator('a, button').evaluateAll((items) =>
+            items.map((item) => {
+              const text = item.querySelector('span:last-child')
+              const range = document.createRange()
+              range.selectNodeContents(text)
+              const cell = item.getBoundingClientRect()
+              const rects = Array.from(range.getClientRects())
+              return (
+                rects.length === 1 &&
+                rects[0].left >= cell.left - 0.5 &&
+                rects[0].right <= cell.right + 0.5
+              )
+            })
+          )
+        ).toEqual([true, true, true, true, true])
+      }
+    )
+  }
   await scenario(
     'mobile navigation shares triggers, hides closed links and restores focus',
     { mobile: true },
