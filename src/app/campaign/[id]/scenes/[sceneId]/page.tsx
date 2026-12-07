@@ -4,6 +4,7 @@ import { connection } from 'next/server'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getCampaignAccess } from '@/lib/queries/access'
+import { getCampaignMemberSummaries } from '@/lib/queries/campaigns'
 import { getScene } from '@/lib/queries/scenes'
 import { getSceneTokens } from '@/lib/queries/tokens'
 import { getInitiative } from '@/lib/queries/initiative'
@@ -50,7 +51,7 @@ export default async function ScenePage({
     walls,
     summonRequests,
     tokenOwners,
-    membersRes,
+    campaignMembers,
   ] = await Promise.all([
     getSceneTokens(sceneId),
     supabase
@@ -68,41 +69,13 @@ export default async function ScenePage({
     getInitiative(sceneId),
     getFogAreas(sceneId),
     getSceneWalls(sceneId),
-    isDm ? getPendingSummonRequests(campaignId) : Promise.resolve([]),
+    isDm ? getPendingSummonRequests(campaignId, sceneId) : Promise.resolve([]),
     getTokenOwners(sceneId),
-    isDm
-      ? supabase
-          .from('campaign_members')
-          .select(
-            `
-            user_id,
-            profiles!campaign_members_user_id_fkey (username, display_name)
-          `
-          )
-          .eq('campaign_id', campaignId)
-      : Promise.resolve({ data: [], error: null }),
+    isDm ? getCampaignMemberSummaries(campaignId) : Promise.resolve([]),
   ])
 
   const characters = (charactersRes.data ?? []) as Character[]
   const monsters = (monstersRes.data ?? []) as Entity[]
-
-  // CHANGES: profiles может быть массивом (Supabase join) — нормализуем.
-  const campaignMembers = (membersRes.data ?? []).map(
-    (m: {
-      user_id: string
-      profiles:
-        | { username: string; display_name: string | null }
-        | { username: string; display_name: string | null }[]
-        | null
-    }) => {
-      const p = Array.isArray(m.profiles) ? m.profiles[0] : m.profiles
-      return {
-        user_id: m.user_id,
-        username: p?.username ?? '',
-        display_name: p?.display_name ?? null,
-      }
-    }
-  )
 
   return (
     <div className="w-full min-w-0">

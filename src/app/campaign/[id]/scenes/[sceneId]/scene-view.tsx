@@ -57,6 +57,7 @@ import { useHotkey } from '@/lib/hooks/use-hotkey'
 import { useI18n } from '@/lib/i18n'
 import { pluralize } from '@/lib/i18n/plural'
 import type {
+  CampaignMemberSummary,
   Scene,
   SceneWall,
   SummonRequestWithRequester,
@@ -77,7 +78,7 @@ interface Props {
   monsters: Entity[]
   initiative: InitiativeEntryWithToken[]
   initialTokenOwners?: TokenOwnerWithProfile[]
-  campaignMembers?: Array<{ user_id: string; username: string; display_name: string | null }>
+  campaignMembers?: CampaignMemberSummary[]
   initialFog: FogArea[]
   initialWalls: SceneWall[]
   initialSummonRequests: SummonRequestWithRequester[]
@@ -708,8 +709,9 @@ export default function SceneView({
           )}
         </div>
       </header>
-      {isDm && initialSummonRequests.length > 0 && (
+      {isDm && (
         <SummonRequestsPanel
+          key={scene.id}
           campaignId={campaignId}
           sceneId={scene.id}
           initialRequests={initialSummonRequests}

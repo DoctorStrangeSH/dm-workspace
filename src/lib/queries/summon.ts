@@ -3,7 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import type { SummonRequestWithRequester } from '@/lib/types'
 
 export async function getPendingSummonRequests(
-  campaignId: string
+  campaignId: string,
+  sceneId: string
 ): Promise<SummonRequestWithRequester[]> {
   const supabase = await createClient()
   const { data, error } = await supabase
@@ -15,6 +16,7 @@ export async function getPendingSummonRequests(
     `
     )
     .eq('campaign_id', campaignId)
+    .eq('scene_id', sceneId)
     .eq('status', 'pending')
     .order('created_at', { ascending: true })
 

@@ -48,7 +48,9 @@ const result = await build({
               ? 'auth-transport.ts'
               : args.importer.endsWith('use-realtime-initiative.ts')
                 ? 'initiative-transport.ts'
-                : 'token-transport.ts'
+                : args.importer.endsWith('use-realtime-summons.ts')
+                  ? 'summon-transport.ts'
+                  : 'token-transport.ts'
           ),
         }))
         builder.onResolve({ filter: /^next\/image$/ }, () => ({
@@ -57,7 +59,7 @@ const result = await build({
         builder.onResolve(
           {
             filter:
-              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|session-recaps|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls|summons))$/,
+              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|session-recaps|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls))$/,
           },
           () => ({ path: path.join(root, 'tests/campaign-ui/mocks.tsx') })
         )
@@ -2818,6 +2820,60 @@ try {
     { url: '/?screen=map&role=player' },
     async (page) => {
       await expect(page.getByRole('button', { name: 'Быстрая заметка' })).toHaveCount(0)
+    }
+  )
+
+  await scenario(
+    'session scene tools process initial summons and assign a token owner',
+    { url: '/?screen=map-session&sceneTools=initial' },
+    async (page) => {
+      await expect(page.getByText('Лесной дух ×1')).toBeVisible()
+      await page.getByRole('button', { name: 'Призвать', exact: true }).click()
+      await expect(page.getByText('Лесной дух ×1')).toHaveCount(0)
+
+      await page.locator('[data-token-id="hero"]').press('Enter')
+      await page.getByRole('button', { name: 'Луна', exact: true }).click()
+
+      expect(await page.evaluate(() => window.__uiLab.mapActions)).toEqual([
+        { name: 'approveSummonRequest', args: ['pending-1', 'offline-scene', 'test'] },
+        { name: 'addTokenOwner', args: ['hero', 'luna', 'test', 'offline-scene'] },
+      ])
+    }
+  )
+
+  await scenario(
+    'session scene tools receive the first live summon and ignore other scenes',
+    { mobile: true, url: '/?screen=map-session&sceneTools=live' },
+    async (page) => {
+      await expect(page.getByRole('heading', { name: /Запросы на призыв/ })).toHaveCount(0)
+      await page.evaluate(() => {
+        const record = {
+          campaign_id: 'test',
+          requester_id: 'luna',
+          monster_count: 1,
+          status: 'pending',
+        }
+        window.__summonLab.emit('INSERT', {
+          ...record,
+          id: 'pending-foreign',
+          scene_id: 'other-scene',
+          monster_name: 'Существо другой сцены',
+        })
+        window.__summonLab.emit('INSERT', {
+          ...record,
+          id: 'pending-live',
+          scene_id: 'offline-scene',
+          monster_name: 'Звёздный дух',
+        })
+      })
+      await expect(page.getByRole('heading', { name: 'Запросы на призыв (1)' })).toBeVisible()
+      await expect(page.getByText('Звёздный дух ×1')).toBeVisible()
+      await expect(page.getByText('Существо другой сцены ×1')).toHaveCount(0)
+      await page.getByRole('button', { name: 'Отклонить', exact: true }).click()
+      await expect(page.getByRole('heading', { name: /Запросы на призыв/ })).toHaveCount(0)
+      expect(await page.evaluate(() => window.__uiLab.mapActions)).toEqual([
+        { name: 'rejectSummonRequest', args: ['pending-live', 'test'] },
+      ])
     }
   )
 

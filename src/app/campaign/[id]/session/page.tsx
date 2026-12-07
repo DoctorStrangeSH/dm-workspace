@@ -5,6 +5,8 @@ import { connection } from 'next/server'
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getCampaignAccess } from '@/lib/queries/access'
+import { getCampaignMemberSummaries } from '@/lib/queries/campaigns'
+import { getPendingSummonRequests } from '@/lib/queries/summon'
 import { getScenes } from '@/lib/queries/scenes'
 import { getSceneTokens } from '@/lib/queries/tokens'
 import { getInitiative } from '@/lib/queries/initiative'
@@ -67,27 +69,41 @@ export default async function SessionPage({
   let sceneWalls: Awaited<ReturnType<typeof getSceneWalls>> = []
   let sceneTokenOwners: Awaited<ReturnType<typeof getTokenOwners>> = []
 
+  let sceneSummonRequests: Awaited<ReturnType<typeof getPendingSummonRequests>> = []
+  let campaignMembers: Awaited<ReturnType<typeof getCampaignMemberSummaries>> = []
+
   if (activeScene) {
-    const [tokensRes, charactersRes, monstersRes, initiativeRes, fogRes, wallsRes, ownersRes] =
-      await Promise.all([
-        getSceneTokens(activeScene.id),
-        supabase
-          .from('characters')
-          .select('*')
-          .eq('campaign_id', campaignId)
-          .eq('is_active', true)
-          .order('name'),
-        supabase
-          .from('entities')
-          .select('*')
-          .eq('campaign_id', campaignId)
-          .eq('type', 'monster')
-          .order('name'),
-        getInitiative(activeScene.id),
-        getFogAreas(activeScene.id),
-        getSceneWalls(activeScene.id),
-        getTokenOwners(activeScene.id),
-      ])
+    const [
+      tokensRes,
+      charactersRes,
+      monstersRes,
+      initiativeRes,
+      fogRes,
+      wallsRes,
+      ownersRes,
+      summonsRes,
+      membersRes,
+    ] = await Promise.all([
+      getSceneTokens(activeScene.id),
+      supabase
+        .from('characters')
+        .select('*')
+        .eq('campaign_id', campaignId)
+        .eq('is_active', true)
+        .order('name'),
+      supabase
+        .from('entities')
+        .select('*')
+        .eq('campaign_id', campaignId)
+        .eq('type', 'monster')
+        .order('name'),
+      getInitiative(activeScene.id),
+      getFogAreas(activeScene.id),
+      getSceneWalls(activeScene.id),
+      getTokenOwners(activeScene.id),
+      getPendingSummonRequests(campaignId, activeScene.id),
+      getCampaignMemberSummaries(campaignId),
+    ])
 
     sceneTokens = tokensRes
     sceneCharacters = (charactersRes.data ?? []) as Character[]
@@ -96,6 +112,8 @@ export default async function SessionPage({
     sceneFog = fogRes
     sceneWalls = wallsRes
     sceneTokenOwners = ownersRes
+    sceneSummonRequests = summonsRes
+    campaignMembers = membersRes
   }
 
   const messages = await getCampaignMessages(campaignId, 50)
@@ -125,6 +143,8 @@ export default async function SessionPage({
             initialFog={sceneFog}
             initialWalls={sceneWalls}
             initialTokenOwners={sceneTokenOwners}
+            initialSummonRequests={sceneSummonRequests}
+            campaignMembers={campaignMembers}
             currentUserId={user?.id ?? null}
           />
         </Suspense>

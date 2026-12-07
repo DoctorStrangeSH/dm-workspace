@@ -15,7 +15,13 @@ import { CONDITION_LIST } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Button, IconButton, Dialog } from '@/components/ui'
 import { useT } from '@/lib/i18n'
-import type { Scene, Token, TokenCondition, TokenOwnerWithProfile } from '@/lib/types'
+import type {
+  CampaignMemberSummary,
+  Scene,
+  Token,
+  TokenCondition,
+  TokenOwnerWithProfile,
+} from '@/lib/types'
 import TokenAppearance from './token-appearance'
 
 interface Props {
@@ -23,7 +29,7 @@ interface Props {
   scene: Scene
   isDm: boolean
   currentUserId: string | null
-  campaignMembers?: Array<{ user_id: string; username: string; display_name: string | null }>
+  campaignMembers?: CampaignMemberSummary[]
   tokenOwners?: TokenOwnerWithProfile[]
   onClose: () => void
   onUpdate: () => void

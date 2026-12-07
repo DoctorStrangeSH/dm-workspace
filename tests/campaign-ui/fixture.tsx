@@ -41,6 +41,7 @@ import {
   type Entity,
   type SessionWithRsvp,
   type CampaignWithRole,
+  type SummonRequestWithRequester,
 } from '../../src/lib/types'
 import CharacterWizard from '../../src/app/campaign/[id]/characters/new/character-wizard'
 import ScenesClient from '../../src/app/campaign/[id]/scenes/scenes-client'
@@ -235,6 +236,21 @@ function DashboardFixture() {
   )
 }
 
+const pendingSummon: SummonRequestWithRequester = {
+  id: 'pending-1',
+  campaign_id: mapScene.campaign_id,
+  scene_id: mapScene.id,
+  requester_id: 'luna',
+  monster_name: 'Лесной дух',
+  monster_entity_id: null,
+  monster_count: 1,
+  status: 'pending',
+  resolved_by: null,
+  resolved_at: null,
+  created_at: '2026-11-05',
+  requester: { id: 'luna', username: 'luna', display_name: 'Луна' },
+}
+
 function BattleMapFixture({ isDm, embedded = false }: { isDm: boolean; embedded?: boolean }) {
   const characters = query.has('myTurn')
     ? [{ ...fixtureCharacter, id: 'character-0', user_id: query.has('foreign') ? 'other' : 'self' }]
@@ -309,6 +325,12 @@ function BattleMapFixture({ isDm, embedded = false }: { isDm: boolean; embedded?
           initialFog={[]}
           initialWalls={[]}
           initialTokenOwners={[]}
+          initialSummonRequests={query.get('sceneTools') === 'initial' ? [pendingSummon] : []}
+          campaignMembers={
+            query.has('sceneTools')
+              ? [{ user_id: 'luna', username: 'luna', display_name: 'Луна' }]
+              : []
+          }
           currentUserId="self"
         />
       </div>

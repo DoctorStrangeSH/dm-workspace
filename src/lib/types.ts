@@ -32,6 +32,9 @@ export interface CampaignMember {
   joined_at: string
 }
 
+export type CampaignMemberSummary = Pick<CampaignMember, 'user_id'> &
+  Pick<Profile, 'username' | 'display_name'>
+
 export interface CampaignWithRole extends Campaign {
   role: CampaignRole
   members_count?: number
