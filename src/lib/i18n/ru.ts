@@ -1659,6 +1659,7 @@ export const ru: Dictionary = {
 
   // Tactical map workspace
   'map.myTurn': 'Мой ход',
+  'map.lastTurnRoll': 'Последний бросок: {name} · {total}',
   'map.backToMap': 'К карте',
   'map.workspace': 'Игровой стол',
   'map.uploadIntro': 'Выберите изображение, проверьте сетку и подтвердите загрузку.',

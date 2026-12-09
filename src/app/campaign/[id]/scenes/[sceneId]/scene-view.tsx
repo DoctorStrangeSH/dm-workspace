@@ -444,7 +444,7 @@ export default function SceneView({
         )
       : undefined
   const turnAction = turnCharacter && (
-    <MyTurn key={currentPlayerToken?.id + ':' + turnCharacter.id} character={turnCharacter} />
+    <MyTurn key={`${scene.id}:${currentTurn?.id}:${turnCharacter.id}`} character={turnCharacter} />
   )
 
   const getGridCoords = (e: React.PointerEvent) => {
@@ -636,7 +636,6 @@ export default function SceneView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {turnAction}
           <Button
             variant={showRoster ? 'secondary' : 'ghost'}
             className="min-h-11"
@@ -738,7 +737,6 @@ export default function SceneView({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] p-2">
             <div className={styles.fullscreenControls}>
-              {turnAction}
               <Button
                 variant="secondary"
                 className="min-h-11"
@@ -945,6 +943,7 @@ export default function SceneView({
               )}
             </div>
           )}
+          {turnAction}
           <div
             ref={mapViewportRef}
             tabIndex={0}

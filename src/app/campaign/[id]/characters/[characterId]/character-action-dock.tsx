@@ -10,24 +10,30 @@ import { readCharacterHP } from '@/lib/dnd/character-hp'
 import type { AbilityKey, CharacterData } from '@/lib/types'
 import { abilityLabel } from '@/lib/i18n/labels'
 
-export default function CharacterActionDock({ data }: { data: CharacterData }) {
+export type DockRoll = { label: string; formula: string; total: number; rolls: number[] }
+
+export default function CharacterActionDock({
+  data,
+  recentRolls,
+  onRoll,
+}: {
+  data: CharacterData
+  recentRolls?: DockRoll[]
+  onRoll?: (roll: DockRoll) => void
+}) {
   const { t, lang } = useI18n()
   const [mode, setMode] = useState<D20Mode>('normal')
   const [ability, setAbility] = useState<AbilityKey>('str')
-  const [history, setHistory] = useState<
-    Array<{ label: string; formula: string; total: number; rolls: number[] }>
-  >([])
+  const [localHistory, setLocalHistory] = useState<DockRoll[]>([])
+  const history = recentRolls ?? localHistory
   const [error, setError] = useState(false)
   const hp = readCharacterHP(data.hp)
   function record(label: string, result: ReturnType<typeof rollCharacterDamage>) {
     setError(!result)
-    if (result)
-      setHistory((previous) =>
-        [
-          { label, formula: result.expression, total: result.total, rolls: result.rolls },
-          ...previous,
-        ].slice(0, 5)
-      )
+    if (!result) return
+    const roll = { label, formula: result.expression, total: result.total, rolls: result.rolls }
+    if (onRoll) onRoll(roll)
+    else setLocalHistory((previous) => [roll, ...previous].slice(0, 5))
   }
   return (
     <aside
