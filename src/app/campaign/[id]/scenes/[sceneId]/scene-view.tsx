@@ -40,6 +40,7 @@ import CombatDrawer from './combat-drawer'
 import TurnTimeline from './turn-timeline'
 import SceneRoster from './scene-roster'
 import SceneQuickNote from './scene-quick-note'
+import SceneReveal from './scene-reveal'
 import { useRealtimeTokens } from '@/lib/hooks/use-realtime-tokens'
 import { useRealtimeInitiative } from '@/lib/hooks/use-realtime-initiative'
 import FogLayer from './fog-layer'
@@ -821,6 +822,13 @@ export default function SceneView({
               >
                 {t('scenes.grid.label')}
               </Button>
+              {isDm && (
+                <SceneReveal
+                  key={`${scene.id}:reveal`}
+                  campaignId={campaignId}
+                  sceneId={scene.id}
+                />
+              )}
               {isDm && <SceneQuickNote key={scene.id} campaignId={campaignId} sceneId={scene.id} />}
               {isDm && (
                 <Dropdown

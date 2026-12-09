@@ -1657,6 +1657,32 @@ export const ru: Dictionary = {
   'dmScreen.title': 'Панель ГМа',
   'dmScreen.closeHint': 'Закрыть (Esc)',
 
+  'sceneReveal.title': 'Раскрыть сцену',
+  'sceneReveal.kicker': 'Режиссёрский стол',
+  'sceneReveal.explainer':
+    'Партия увидит выбранную иллюстрацию и её название. Зацепка появится в журнале. Личные заметки мастера не публикуются.',
+  'sceneReveal.loading': 'Выбираем доступные иллюстрации…',
+  'sceneReveal.image': 'Иллюстрация для игроков',
+  'sceneReveal.select': 'Выберите иллюстрацию',
+  'sceneReveal.retryImage': 'Иллюстрация из предыдущей попытки',
+  'sceneReveal.empty':
+    'Нет скрытых иллюстраций. Сначала добавьте материал через «Хендауты» в шапке кампании.',
+  'sceneReveal.clue': 'Публичная зацепка для журнала',
+  'sceneReveal.example': 'На столе лежит письмо с печатью герцога.',
+  'sceneReveal.publish': 'Показать партии и записать в журнал',
+  'sceneReveal.published': 'Сцена раскрыта, зацепка записана.',
+  'sceneReveal.retry': 'Повторить загрузку',
+  'logEvent.scene_reveal': 'Раскрытие сцены',
+  'sceneReveal.error.forbidden': 'Раскрывать сцену может только мастер этой кампании.',
+  'sceneReveal.error.load': 'Не удалось загрузить список иллюстраций.',
+  'sceneReveal.error.invalid': 'Выберите иллюстрацию и введите зацепку до 500 символов.',
+  'sceneReveal.error.unavailable':
+    'Эта сцена или иллюстрация недоступна. Возможно, иллюстрацию уже показывают.',
+  'sceneReveal.error.publish':
+    'Публикация не подтверждена. Текст сохранён в форме; попробуйте ещё раз.',
+  'sceneReveal.error.uncertain':
+    'Публикация не подтверждена. Текст сохранён в форме; попробуйте ещё раз.',
+
   // Tactical map workspace
   'map.myTurn': 'Мой ход',
   'map.backToMap': 'К карте',

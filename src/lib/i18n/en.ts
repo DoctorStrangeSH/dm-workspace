@@ -1654,6 +1654,32 @@ export const en: Dictionary = {
   'dmScreen.title': 'DM screen',
   'dmScreen.closeHint': 'Close (Esc)',
 
+  'sceneReveal.title': 'Reveal scene',
+  'sceneReveal.kicker': 'Director’s table',
+  'sceneReveal.explainer':
+    'The party sees the selected illustration and its title. The clue goes into the journal. Private GM notes are never shared.',
+  'sceneReveal.loading': 'Loading available illustrations…',
+  'sceneReveal.image': 'Illustration for the players',
+  'sceneReveal.select': 'Select an illustration',
+  'sceneReveal.retryImage': 'Illustration from the previous attempt',
+  'sceneReveal.empty':
+    'No hidden illustrations. Add one using Handouts in the campaign header first.',
+  'sceneReveal.clue': 'Public clue for the journal',
+  'sceneReveal.example': 'A letter bearing the duke’s seal lies on the table.',
+  'sceneReveal.publish': 'Show the party and record the clue',
+  'sceneReveal.published': 'Scene revealed and clue recorded.',
+  'sceneReveal.retry': 'Retry loading',
+  'logEvent.scene_reveal': 'Scene reveal',
+  'sceneReveal.error.forbidden': 'Only the GM of this campaign can reveal a scene.',
+  'sceneReveal.error.load': 'The illustrations could not be loaded.',
+  'sceneReveal.error.invalid': 'Select an illustration and enter a clue of at most 500 characters.',
+  'sceneReveal.error.unavailable':
+    'This scene or illustration is unavailable. The image may already be visible.',
+  'sceneReveal.error.publish':
+    'Publication was not confirmed. Your text is still in the form; try again.',
+  'sceneReveal.error.uncertain':
+    'Publication was not confirmed. Your text is still in the form; try again.',
+
   // Tactical map workspace
   'map.myTurn': 'My turn',
   'map.backToMap': 'Back to map',
