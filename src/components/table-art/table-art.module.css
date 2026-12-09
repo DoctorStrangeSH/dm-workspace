@@ -1,0 +1,46 @@
+.artwork {
+  --art-ink: #fff3da;
+  --art-muted: #e0d5c3;
+  --art-gold: #efc47e;
+  --art-edge: #867053;
+  --art-shade: #171b1c;
+  position: relative;
+  color: var(--art-ink);
+  overflow: hidden;
+  border: 1px solid var(--art-edge);
+  border-radius: 20px;
+  background:
+    linear-gradient(90deg, #121617 0%, #161a1bdc 37%, #18161155 74%, #18161138),
+    url('/table-art/tavern-table.webp') right 56% / cover no-repeat,
+    var(--art-shade);
+  box-shadow: var(--shadow-lg);
+}
+
+.icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  background: center / contain no-repeat;
+}
+
+.die {
+  background-image: url('/table-art/die.png');
+}
+.journal {
+  background-image: url('/table-art/journal.png');
+}
+.party {
+  background-image: url('/table-art/party.png');
+}
+.map {
+  background-image: url('/table-art/map.png');
+}
+
+@media (max-width: 740px) {
+  .artwork {
+    background:
+      linear-gradient(0deg, #121617 0%, #131718ec 48%, #1816114d 100%),
+      url('/table-art/tavern-table.webp') right 45% / cover no-repeat,
+      var(--art-shade);
+  }
+}

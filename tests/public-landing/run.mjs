@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,9 @@ async function runNext(args) {
 
 try {
   await mkdir(path.join(fixture, 'app'))
+  await cp(path.join(root, 'public/table-art'), path.join(fixture, 'public/table-art'), {
+    recursive: true,
+  })
   await writeFile(path.join(fixture, 'package.json'), '{"private":true}')
   // Reuse the real configuration, including loader rules and RegExp conditions.
   // Only the isolated app's compilation root differs. Never add a test route to src/app.
@@ -140,13 +143,24 @@ export default function Layout({children}: {children: React.ReactNode}) {
     }
     check()
   })
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  })
   const context = await browser.newContext()
   await context.route('**/*', (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue()
     externalRequests.push(route.request().url())
     return route.abort()
   })
+  for (const [file, type] of [
+    ['tavern-table.webp', 'image/webp'],
+    ...['die', 'journal', 'party', 'map'].map((icon) => [icon + '.png', 'image/png']),
+  ]) {
+    const asset = await context.request.get(origin + '/table-art/' + file)
+    assert.equal(asset.status(), 200, file)
+    assert.equal(asset.headers()['content-type'], type, file)
+  }
   const page = await context.newPage()
   page.on('pageerror', (error) => failures.push(error.message))
   const measurements = []

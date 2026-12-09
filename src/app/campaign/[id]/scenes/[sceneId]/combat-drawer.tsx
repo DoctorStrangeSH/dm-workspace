@@ -15,7 +15,7 @@ export default function CombatDrawer({
   onClose: () => void
   blocked: boolean
   children: React.ReactNode
-  presentation?: 'drawer' | 'workspace'
+  presentation?: 'drawer' | 'workspace' | 'turn'
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [host, setHost] = useState<Element | null>(null)
@@ -36,7 +36,7 @@ export default function CombatDrawer({
       dialog.close()
       document.body.style.overflow = overflow
       queueMicrotask(() => {
-        if (presentation === 'workspace' && opener instanceof HTMLElement && opener.isConnected)
+        if (presentation !== 'drawer' && opener instanceof HTMLElement && opener.isConnected)
           opener.focus({ preventScroll: true })
       })
     }
@@ -56,10 +56,13 @@ export default function CombatDrawer({
       ref={ref}
       aria-label={label}
       data-busy={blocked}
+      data-presentation={presentation}
       className={
         presentation === 'workspace'
           ? 'fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-4xl overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-0 text-[var(--text-primary)] shadow-[var(--shadow-xl)] backdrop:bg-black/60'
-          : 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-md overflow-y-auto border-0 bg-[var(--bg-elevated)] p-0 text-[var(--text-primary)] shadow-[var(--shadow-xl)] backdrop:bg-black/60'
+          : presentation === 'turn'
+            ? 'fixed inset-x-0 top-auto bottom-0 m-0 max-h-[64dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-0 text-[var(--text-primary)] shadow-[var(--shadow-xl)] backdrop:bg-black/25 md:inset-y-0 md:right-0 md:left-auto md:h-dvh md:max-h-dvh md:max-w-md md:rounded-none'
+            : 'fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-md overflow-y-auto border-0 bg-[var(--bg-elevated)] p-0 text-[var(--text-primary)] shadow-[var(--shadow-xl)] backdrop:bg-black/60'
       }
       onKeyDownCapture={(event) => {
         const dialog = ref.current
