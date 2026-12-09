@@ -107,6 +107,8 @@ END $$;
 RESET ROLE;
 
 -- Ensure safe trigger emits only allowed fields and correct visibility changes.
+-- Keep the trigger, rows and captured broadcasts out of subsequent CI suites.
+BEGIN;
 CREATE TRIGGER test_handout_changes AFTER INSERT OR UPDATE OR DELETE
 ON public.handouts FOR EACH ROW EXECUTE FUNCTION public.broadcast_handout_changes();
 
@@ -135,5 +137,7 @@ BEGIN
     SELECT 1 FROM realtime.sent WHERE event='DELETE' AND payload->'old_record'->>'id'='cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd'
   ) THEN RAISE EXCEPTION 'Visible row removal did not emit DELETE event'; END IF;
 END $$;
+
+ROLLBACK;
 
 SELECT 'PR #37 disposable PostgreSQL RLS and handout Broadcast tests passed' AS result;

@@ -60,6 +60,15 @@ export const lab = {
   entityCreates: [] as { campaignId: string; type: string }[],
   sceneNotes: [] as { campaignId: string; sceneId: string; noteId: string; text: string }[],
   loseSceneNoteResponse: false,
+  sceneRevealCalls: [] as {
+    campaignId: string
+    sceneId: string
+    handoutId: string
+    eventId: string
+    clue: string
+  }[],
+  sceneRevealEvents: [] as string[],
+  loseSceneRevealResponse: false,
   entityUpdates: [] as { entityId: string; campaignId: string; data: unknown; expected: unknown }[],
   entitySaveFails: false,
   entitySaveDeferred: false,
@@ -673,4 +682,30 @@ export async function updateEntity(
   return lab.entitySaveFails
     ? { error: 'Synthetic conflict: copy edits and reload' }
     : { success: true }
+}
+
+export async function listSceneRevealImages() {
+  const images = lab.sceneRevealEvents.length
+    ? []
+    : [
+        { id: '66666666-6666-4666-8666-666666666666', name: 'Зал за дверью' },
+        { id: '55555555-5555-4555-8555-555555555555', name: 'Мост в тумане' },
+      ]
+  return { images }
+}
+
+export async function publishSceneReveal(
+  campaignId: string,
+  sceneId: string,
+  handoutId: string,
+  eventId: string,
+  clue: string
+) {
+  lab.sceneRevealCalls.push({ campaignId, sceneId, handoutId, eventId, clue })
+  if (!lab.sceneRevealEvents.includes(eventId)) lab.sceneRevealEvents.push(eventId)
+  if (lab.loseSceneRevealResponse) {
+    lab.loseSceneRevealResponse = false
+    throw new Error('Simulated lost response')
+  }
+  return { published: true }
 }

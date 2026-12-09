@@ -57,7 +57,7 @@ const result = await build({
         builder.onResolve(
           {
             filter:
-              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|session-recaps|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls|summons))$/,
+              /^(?:next\/(?:link|navigation)|@\/lib\/actions\/(?:scene-reveal|entities|chapters|scenes|combat|fog|walls|tokens|token-art|token-owners|summon|messages|sessions|session-recaps|campaigns|settings|chapter-content|export|characters|items-search|add-item-to-character|add-item-to-campaign|spells-search|bestiary-search|bestiary|add-spell-to-character)|@\/lib\/hooks\/use-realtime-(?:messages|initiative|token-owners|fog|walls|summons))$/,
           },
           () => ({ path: path.join(root, 'tests/campaign-ui/mocks.tsx') })
         )
@@ -82,7 +82,7 @@ const html =
   '<!doctype html><html lang="ru" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><title>Offline campaign UI tests</title></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>'
 const server = createServer((request, response) => {
   const route = request.url?.split('?')[0]
-  if (route?.startsWith('/api/scenes/')) {
+  if (route?.startsWith('/api/scenes/') || route?.startsWith('/api/handouts/')) {
     response.setHeader('Content-Type', 'image/svg+xml')
     response.end(
       '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"><defs><radialGradient id="g"><stop stop-color="#3f6263"/><stop offset="1" stop-color="#142b32"/></radialGradient></defs><rect width="1200" height="800" fill="url(#g)"/><path d="M0 580 Q300 350 500 550 T1200 400" fill="none" stroke="#80b4b0" stroke-width="95" opacity=".3"/><g fill="#35424c" stroke="#a5abb1" stroke-width="8"><path d="M350 150h300v230h-90V240H440v140h-90z"/><circle cx="500" cy="270" r="70"/><path d="M800 520h140v140H800z"/></g><g fill="#496f5a"><circle cx="150" cy="190" r="85"/><circle cx="1000" cy="200" r="100"/><circle cx="250" cy="700" r="100"/></g></svg>'
@@ -107,10 +107,15 @@ const server = createServer((request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const origin = `http://127.0.0.1:${server.address().port}`
-const browser = await chromium.launch({ headless: true }).catch(async (error) => {
-  await new Promise((resolve) => server.close(resolve))
-  throw error
-})
+const browser = await chromium
+  .launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  })
+  .catch(async (error) => {
+    await new Promise((resolve) => server.close(resolve))
+    throw error
+  })
 async function scenario(name, options, body) {
   if (process.env.UI_SCENARIO_FILTER && !name.includes(process.env.UI_SCENARIO_FILTER)) return
   await test(name, async () => {
