@@ -107,10 +107,15 @@ const server = createServer((request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const origin = `http://127.0.0.1:${server.address().port}`
-const browser = await chromium.launch({ headless: true }).catch(async (error) => {
-  await new Promise((resolve) => server.close(resolve))
-  throw error
-})
+const browser = await chromium
+  .launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  })
+  .catch(async (error) => {
+    await new Promise((resolve) => server.close(resolve))
+    throw error
+  })
 async function scenario(name, options, body) {
   if (process.env.UI_SCENARIO_FILTER && !name.includes(process.env.UI_SCENARIO_FILTER)) return
   await test(name, async () => {

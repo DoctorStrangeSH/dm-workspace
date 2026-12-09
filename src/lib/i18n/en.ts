@@ -1656,6 +1656,7 @@ export const en: Dictionary = {
 
   // Tactical map workspace
   'map.myTurn': 'My turn',
+  'map.lastTurnRoll': 'Last roll: {name} · {total}',
   'map.backToMap': 'Back to map',
   'map.workspace': 'Battle table',
   'map.uploadIntro': 'Choose an image, preview the grid, then confirm the upload.',
