@@ -1654,6 +1654,11 @@ export const en: Dictionary = {
   'dmScreen.title': 'DM screen',
   'dmScreen.closeHint': 'Close (Esc)',
 
+  'sceneReveal.screen.kicker': 'The story unfolds',
+  'sceneReveal.screen.skip': 'Skip animation',
+  'sceneReveal.screen.waiting': 'Unsealing the scene…',
+  'sceneReveal.screen.failed': 'The illustration could not be loaded.',
+  'sceneReveal.screen.caption': 'A glimpse of the world',
   'sceneReveal.title': 'Reveal scene',
   'sceneReveal.kicker': 'Director’s table',
   'sceneReveal.explainer':

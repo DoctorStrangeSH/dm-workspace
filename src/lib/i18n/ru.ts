@@ -1657,6 +1657,11 @@ export const ru: Dictionary = {
   'dmScreen.title': 'Панель ГМа',
   'dmScreen.closeHint': 'Закрыть (Esc)',
 
+  'sceneReveal.screen.kicker': 'Мастер открывает сцену',
+  'sceneReveal.screen.skip': 'Пропустить',
+  'sceneReveal.screen.waiting': 'Снимаем печать…',
+  'sceneReveal.screen.failed': 'Не удалось загрузить иллюстрацию.',
+  'sceneReveal.screen.caption': 'Кадр из хроники',
   'sceneReveal.title': 'Раскрыть сцену',
   'sceneReveal.kicker': 'Режиссёрский стол',
   'sceneReveal.explainer':

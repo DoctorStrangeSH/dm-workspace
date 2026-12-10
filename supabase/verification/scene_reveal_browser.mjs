@@ -38,11 +38,8 @@ const sceneName = 'Зал печати'
 const imageTitle = 'Печать герцога'
 const clue = 'Письмо с печатью спрятано под третьей доской.'
 const hiddenPreparation = 'Скрытый план мастера: не показывать игроку'
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAArElEQVR42mP89ng7AzUAEwOVwOAziAWPnJNRDprIvnNTcClmxBXYTkY5oSJsaIKr3/zCZRYWgyAOQTYlulFzaf11uFlYnYY9jDBNiW7UxJTCZxCaj+BuQTMLM/iYCIYLHOA3C1/0IwcN+ekIqynIjiLKIDxuwWUWE0mq8djBREzQEuNSJrQcAElvWM1CS5ZoaZIJMzdhNQu/KTi9hmkWWhahb6alcjEyWmbDAQCu9oGNBUQFHQAAAABJRU5ErkJggg==',
-  'base64'
-)
-const storagePath = campaign + '/' + randomUUID() + '.png'
+const artwork = await readFile('public/table-art/tavern-table.webp')
+const storagePath = campaign + '/' + randomUUID() + '.webp'
 await dataOf(
   'Create test campaign',
   admin
@@ -64,8 +61,8 @@ await dataOf(
   admin.from('scenes').insert({ id: scene, campaign_id: campaign, name: sceneName })
 )
 await dataOf(
-  'Upload local PNG',
-  admin.storage.from('handouts').upload(storagePath, png, { contentType: 'image/png' })
+  'Upload local illustration',
+  admin.storage.from('handouts').upload(storagePath, artwork, { contentType: 'image/webp' })
 )
 await dataOf(
   'Add hidden handout',
@@ -132,8 +129,8 @@ try {
   browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
   })
-  async function signIn(user, viewport) {
-    const context = await browser.newContext({ viewport, locale: 'ru-RU' })
+  async function signIn(user, viewport, reducedMotion = 'no-preference') {
+    const context = await browser.newContext({ viewport, locale: 'ru-RU', reducedMotion })
     await context.addCookies([{ name: 'dm-lang', value: 'ru', url: origin }])
     const page = await context.newPage()
     page.setDefaultTimeout(20000)
@@ -167,6 +164,13 @@ try {
   }
   const master = await signIn(dm, { width: 1440, height: 900 })
   const guest = await signIn(player, { width: 390, height: 844 })
+  const desktop = await signIn(player, { width: 1440, height: 900 })
+  const accessible = await signIn(player, { width: 320, height: 600 }, 'reduce')
+  await Promise.all(
+    [guest, desktop, accessible].map((session) =>
+      expect.poll(session.subscribed, { timeout: 20000 }).toBe(true)
+    )
+  )
   const journal = guest.page.getByRole('button', { name: 'Записи сессии' })
   const reveal = guest.page.getByRole('button', { name: 'Раскрыть сцену', exact: true })
   await expect(reveal).toHaveCount(0)
@@ -190,11 +194,31 @@ try {
   await dialog.getByLabel('Публичная зацепка для журнала').fill(clue)
   await dialog.getByRole('button', { name: 'Показать партии и записать в журнал' }).click()
   await expect(dialog).toHaveCount(0)
-  const image = guest.page.getByRole('img', { name: imageTitle, exact: true })
+  const guestStage = guest.page.getByRole('dialog', { name: imageTitle })
+  const deskStage = desktop.page.getByRole('dialog', { name: imageTitle })
+  const accessStage = accessible.page.getByRole('dialog', { name: imageTitle })
+  const image = guestStage.getByRole('img', { name: imageTitle, exact: true })
+  await expect(guestStage).toHaveAttribute('data-phase', 'opening')
   await expect(image).toBeVisible({ timeout: 20000 })
   await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true)
-  await image.locator('../..').getByRole('button', { name: 'Закрыть' }).click()
+  await Promise.all([
+    guestStage.getByRole('button', { name: 'Пропустить', exact: true }).click(),
+    expect(deskStage).toHaveAttribute('data-phase', 'opening'),
+    expect(accessStage).toHaveAttribute('data-phase', 'open'),
+  ])
+  await expect(guestStage).toHaveAttribute('data-phase', 'open')
+  await expect(accessStage.getByRole('button', { name: 'Пропустить' })).toHaveCount(0)
+  await expect(deskStage).toHaveAttribute('data-phase', 'open', { timeout: 6000 })
+  const width = await guestStage.evaluate((node) => [node.scrollWidth, node.clientWidth])
+  assert.equal(width[0], width[1], 'cinematic must not scroll horizontally on phones')
+  const capture = process.env.SCENE_REVEAL_CAPTURE_DIR
+  if (capture) {
+    await desktop.page.screenshot({ path: resolve(capture, 'scene-desktop.png') })
+    await guest.page.screenshot({ path: resolve(capture, 'scene-mobile.png') })
+  }
+  await guest.page.keyboard.press('Escape')
   await expect(image).toHaveCount(0)
+  await expect(guestStage).toHaveCount(0)
   await journal.click()
   await expect(panel.getByText(clue, { exact: true })).toHaveCount(1)
   await expect(panel.getByText(hiddenPreparation)).toHaveCount(0)
@@ -213,7 +237,7 @@ try {
     { description: clue, metadata: { scene_id: scene, handout_id: handout } },
   ])
   console.log(
-    'PASS: master published actual PNG; player received it live and recovered exactly one public clue'
+    'PASS: synchronized cinematic, mobile skip, reduced motion and exactly one public clue'
   )
 } finally {
   await browser?.close()
