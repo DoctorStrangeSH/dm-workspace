@@ -1,12 +1,15 @@
 'use client'
 
 import Link from 'next/link'
-import { ArrowDown, ArrowRight, Dices } from 'lucide-react'
+import { ArrowDown, ArrowRight } from 'lucide-react'
 import { useLang } from '@/lib/i18n'
 import { LANG_COOKIE, LANG_CHANGE_EVENT } from '@/lib/i18n/types'
 import { landingCopy } from './copy'
 import { TableDemo } from './table-demo'
+import { TableArtwork, TableIcon } from '@/components/table-art/table-art'
 import styles from './landing.module.css'
+
+const chapterIcons = ['journal', 'party', 'map'] as const
 
 export function PublicLanding() {
   const lang = useLang()
@@ -27,7 +30,7 @@ export function PublicLanding() {
       </a>
       <header className={styles.header}>
         <a href="#main" className={styles.brand} aria-label="DM Workspace">
-          <Dices size={28} aria-hidden="true" />
+          <TableIcon name="die" size={34} />
           <span>
             DM <strong>Workspace</strong>
           </span>
@@ -43,7 +46,7 @@ export function PublicLanding() {
         </nav>
       </header>
       <main id="main" tabIndex={-1}>
-        <section className={styles.hero} aria-labelledby="landing-title">
+        <TableArtwork className={styles.hero} labelledBy="landing-title">
           <div>
             <p className={styles.eyebrow}>
               <span aria-hidden="true">✦</span> {text.eyebrow}
@@ -62,15 +65,18 @@ export function PublicLanding() {
             </a>
             <small>{text.noAccount}</small>
           </div>
-        </section>
+        </TableArtwork>
         <TableDemo text={text} />
         <section className={styles.features} aria-labelledby="features-title">
           <p className={styles.eyebrow}>{text.chapter}</p>
           <h2 id="features-title">{text.nextTitle}</h2>
           <div className={styles.steps}>
-            {text.steps.map(([number, title, body]) => (
+            {text.steps.map(([number, title, body], index) => (
               <article key={number}>
-                <p className={styles.stepNumber}>{number}</p>
+                <div className={styles.stepHeader}>
+                  <TableIcon name={chapterIcons[index]} size={46} />
+                  <p className={styles.stepNumber}>{number}</p>
+                </div>
                 <h3>{title}</h3>
                 <p>{body}</p>
               </article>

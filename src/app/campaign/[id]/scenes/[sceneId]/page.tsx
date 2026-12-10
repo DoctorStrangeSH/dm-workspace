@@ -51,6 +51,7 @@ export default async function ScenePage({
     summonRequests,
     tokenOwners,
     membersRes,
+    revealProbe,
   ] = await Promise.all([
     getSceneTokens(sceneId),
     supabase
@@ -81,6 +82,19 @@ export default async function ScenePage({
           )
           .eq('campaign_id', campaignId)
       : Promise.resolve({ data: [], error: null }),
+    // Null event is rejected before the RPC locks or modifies anything. A missing
+    // migration leaves the rest of the table and regular handout sharing usable.
+    isDm
+      ? supabase
+          .rpc('reveal_scene', {
+            p_campaign: campaignId,
+            p_scene: sceneId,
+            p_handout: null,
+            p_event: null,
+            p_clue: '',
+          })
+          .abortSignal(AbortSignal.timeout(1800))
+      : Promise.resolve(null),
   ])
 
   const characters = (charactersRes.data ?? []) as Character[]
@@ -129,6 +143,7 @@ export default async function ScenePage({
         campaignMembers={campaignMembers}
         campaignId={campaignId}
         isDm={isDm}
+        sceneRevealReady={revealProbe?.data === 'invalid'}
         currentUserId={user?.id ?? null}
       />
     </div>

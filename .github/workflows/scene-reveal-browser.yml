@@ -1,0 +1,38 @@
+name: Scene reveal browser test
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/scene-reveal-browser.yml
+      - supabase/baseline/migrations/**
+      - supabase/migrations/*_scene_reveals.sql
+      - supabase/verification/scene_reveal_browser.mjs
+      - supabase/verification/run_p01_local_stack.sh
+      - src/app/campaign/**
+      - src/app/api/handouts/**
+      - src/lib/actions/scene-reveal.ts
+      - src/lib/hooks/use-realtime-handouts.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scene-reveal-browser-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Master and player on isolated Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: bash supabase/verification/run_p01_local_stack.sh --scene-reveal

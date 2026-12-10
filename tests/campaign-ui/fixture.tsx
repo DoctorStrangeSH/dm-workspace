@@ -329,6 +329,7 @@ function BattleMapFixture({ isDm, embedded = false }: { isDm: boolean; embedded?
       initialSummonRequests={[]}
       campaignId="test"
       isDm={isDm}
+      sceneRevealReady={!new URLSearchParams(location.search).has('noReveal')}
       currentUserId="self"
     />
   )

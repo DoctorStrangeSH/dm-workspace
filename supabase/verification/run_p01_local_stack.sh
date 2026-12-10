@@ -8,7 +8,7 @@ if [[ "${1:-}" == --reconciled ]]; then
   shift
 fi
 if [[ $# -ne 1 ]] || [[ "$reconciled" == true && "$1" == --* ]]; then
-  echo 'Usage: run_p01_local_stack.sh [--reconciled] <schema-export.zip> | --synthetic | --git-baseline | --git' >&2
+  echo 'Usage: run_p01_local_stack.sh [--reconciled] <schema-export.zip> | --synthetic | --git-baseline | --git | --scene-reveal' >&2
   exit 2
 fi
 
@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 
 archive="$1"
-if [[ "$archive" != --git && "$archive" != --git-baseline ]]; then
+if [[ "$archive" != --git && "$archive" != --git-baseline && "$archive" != --scene-reveal ]]; then
   if [[ "$archive" == --synthetic ]]; then
     archive="$lab_dir/synthetic.zip"
     python3 "$verification_dir/make_p01_ci_snapshot.py" "$archive"
@@ -68,10 +68,15 @@ with ExitStack() as sockets:
         raise SystemExit("Cannot identify the disposable Supabase service ports")
     config.write_text(text)
 PY
-if [[ "$1" == --git || "$1" == --git-baseline ]]; then
+if [[ "$1" == --git || "$1" == --git-baseline || "$1" == --scene-reveal ]]; then
   mkdir -p "$lab_dir/supabase/migrations"
   cp -- "$baseline" "$lab_dir/supabase/migrations/"
-  if [[ "$1" == --git ]]; then cp -- "$upgrade" "$lab_dir/supabase/migrations/"; fi
+  if [[ "$1" == --git || "$1" == --scene-reveal ]]; then
+    cp -- "$upgrade" "$lab_dir/supabase/migrations/"
+  fi
+  if [[ "$1" == --scene-reveal ]]; then
+    cp -- "$verification_dir/../migrations/20261209141500_scene_reveals.sql" "$lab_dir/supabase/migrations/"
+  fi
 fi
 
 if docker container inspect "$db_container" >/dev/null 2>&1; then
@@ -111,6 +116,10 @@ if [[ "$1" == --synthetic ]]; then
   status_file="$lab_dir/status.json"
   cli status -o json > "$status_file"
   node "$verification_dir/p01_stack_smoke.mjs" "$status_file"
+elif [[ "$1" == --scene-reveal ]]; then
+  status_file="$lab_dir/status.json"
+  cli status -o json > "$status_file"
+  node "$verification_dir/scene_reveal_browser.mjs" "$status_file"
 else
   if [[ "$1" == --git || "$1" == --git-baseline ]]; then
     applied="$(local_psql -qAtc 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version')"
