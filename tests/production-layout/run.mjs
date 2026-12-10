@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +32,17 @@ async function runNext(args) {
 }
 
 try {
-  await mkdir(path.join(fixture, 'app'))
+  await mkdir(path.join(fixture, 'app', 'welcome'), { recursive: true })
+  await cp(path.join(root, 'public/table-art'), path.join(fixture, 'public/table-art'), {
+    recursive: true,
+  })
+  await writeFile(
+    path.join(fixture, 'app/welcome/page.tsx'),
+    `import { CampaignWelcome } from '@/app/dashboard/campaign-welcome'
+export default function Welcome() {
+  return <main style={{maxWidth: 1120, margin: '24px auto', padding: '0 12px'}}><CampaignWelcome label="Мастерская" title="Добро пожаловать за стол" description="Подготовьте следующую сессию или вернитесь к своим кампаниям." totalLabel="Всего кампаний" total={12}/></main>
+}`
+  )
   await writeFile(path.join(fixture, 'package.json'), '{"private":true}')
   // Reuse the real configuration, including loader rules and RegExp conditions.
   // Only the isolated app's compilation root differs. Never add a test route to src/app.
@@ -117,7 +127,10 @@ export default function Layout({children}: {children: React.ReactNode}) {
     }
     check()
   })
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  })
   const context = await browser.newContext()
   await context.route('**/*', (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue()
@@ -251,6 +264,22 @@ export default function Layout({children}: {children: React.ReactNode}) {
       await trigger.evaluate((el) => document.activeElement === el),
       'Focus returns after workspace close'
     )
+  }
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(origin + '/welcome')
+    const welcome = page.getByRole('region', { name: 'Добро пожаловать за стол' })
+    await welcome.getByText('12', { exact: true }).waitFor()
+    assert.equal(await welcome.evaluate((el) => el.scrollWidth > el.clientWidth), false)
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false
+    )
+    assert.match(
+      await welcome.evaluate((el) => getComputedStyle(el).backgroundImage),
+      /tavern-table/
+    )
+    await page.screenshot({ path: path.join(results, `campaign-welcome-${width}.png`) })
   }
   assert.deepEqual(failures, [], 'No browser exceptions')
   assert.deepEqual(externalRequests, [], 'No external services used')

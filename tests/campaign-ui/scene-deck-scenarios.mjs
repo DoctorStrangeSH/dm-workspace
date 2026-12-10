@@ -5,6 +5,58 @@ const png = Buffer.from(
   'base64'
 )
 export async function sceneDeckScenarios(scenario, expect, output) {
+  await scenario(
+    'scene reveal previews an illustration and retries exactly one journal event',
+    { mobile: true, width: 375, url: '/?screen=map&mapImage&workspace' },
+    async (page) => {
+      const open = page.getByRole('button', { name: 'Раскрыть сцену', exact: true })
+      await open.click()
+      const dialog = page.getByRole('dialog', { name: 'Раскрыть сцену' })
+      const images = dialog.getByLabel('Иллюстрация для игроков')
+      await images.selectOption('55555555-5555-4555-8555-555555555555')
+      await expect(dialog.locator('figure')).toContainText('Мост в тумане')
+      const publish = dialog.getByRole('button', { name: 'Показать партии и записать в журнал' })
+      await expect(publish).toBeDisabled()
+      const clue = 'На мосту лежит письмо герцога.'
+      await dialog.getByLabel('Публичная зацепка для журнала').fill(clue)
+      await page.evaluate(() => (window.__uiLab.loseSceneRevealResponse = true))
+      await publish.click()
+      await expect(dialog.getByRole('alert')).toContainText('не подтверждена')
+      await expect(dialog.getByLabel('Публичная зацепка для журнала')).toHaveValue(clue)
+      await dialog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+      await open.click()
+      await expect(dialog.getByLabel('Публичная зацепка для журнала')).toHaveValue(clue)
+      await publish.click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByText('Сцена раскрыта, зацепка записана.')).toBeVisible()
+      const { calls, events } = await page.evaluate(() => ({
+        calls: window.__uiLab.sceneRevealCalls,
+        events: window.__uiLab.sceneRevealEvents,
+      }))
+      expect(calls).toHaveLength(2)
+      expect(calls[0]).toEqual(calls[1])
+      expect(calls[0].clue).toBe(clue)
+      expect(calls[0].handoutId).toBe('55555555-5555-4555-8555-555555555555')
+      expect(events).toHaveLength(1)
+    }
+  )
+  await scenario(
+    'scene reveal stays off the player toolbar',
+    { url: '/?screen=map&mapImage&workspace&role=player' },
+    async (page) => {
+      await expect(page.getByRole('region', { name: /^Игровая карта/ })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Раскрыть сцену', exact: true })).toHaveCount(0)
+      expect(await page.evaluate(() => window.__uiLab.sceneRevealCalls)).toEqual([])
+    }
+  )
+  await scenario(
+    'missing database migration hides only the new reveal action',
+    { url: '/?screen=map&mapImage&workspace&noReveal' },
+    async (page) => {
+      await expect(page.getByRole('region', { name: /^Игровая карта/ })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Раскрыть сцену', exact: true })).toHaveCount(0)
+    }
+  )
   const myTurnUrl = '/?screen=map&mapImage&combat&current&manyTokens&role=player&myTurn&workspace'
   await scenario(
     'my turn rolls with advantage and returns to the same map',
@@ -22,12 +74,22 @@ export async function sceneDeckScenarios(scenario, expect, output) {
       const button = page.getByRole('button', { name: 'Мой ход' })
       await button.click()
       const dialog = page.getByRole('dialog', { name: 'Мой ход' })
+      await expect(dialog).toHaveAttribute('data-presentation', 'turn')
+      const dialogBounds = await dialog.boundingBox()
+      expect(dialogBounds.y).toBeGreaterThan((await map.boundingBox()).y)
       await dialog.locator('select').first().selectOption('advantage')
       await dialog.getByRole('button', { name: /Атака.*5/ }).click()
       await expect(dialog.getByRole('status')).toContainText(/Longsword:.*\[\d+, \d+\]/)
       await dialog.getByRole('button', { name: 'К карте' }).click()
       await expect(button).toBeFocused()
       expect(await position()).toEqual(before)
+      const recap = page.getByText(/^Последний бросок: Longsword · /)
+      await expect(recap).toBeVisible()
+      await button.click()
+      await expect(dialog.getByRole('status')).toContainText(/Longsword:.*\[\d+, \d+\]/)
+      await page.keyboard.press('Escape')
+      await expect(button).toBeFocused()
+      await expect(recap).toBeVisible()
       await button.click()
       await page.evaluate(() =>
         window.dispatchEvent(
@@ -38,8 +100,31 @@ export async function sceneDeckScenarios(scenario, expect, output) {
       )
       await expect(dialog).toHaveCount(0)
       await expect(button).toHaveCount(0)
+      await expect(recap).toHaveCount(0)
     }
   )
+  await scenario('my turn keeps the recap in fullscreen', { url: myTurnUrl }, async (page) => {
+    const button = page.getByRole('button', { name: 'Мой ход' })
+    const map = page.getByRole('region', { name: /Игровая карта —/ })
+    await button.click()
+    const dialog = page.getByRole('dialog', { name: 'Мой ход' })
+    await expect(dialog).toBeVisible()
+    expect((await dialog.boundingBox()).x).toBeGreaterThan((await map.boundingBox()).x)
+    await dialog.getByRole('button', { name: /Атака.*5/ }).click()
+    await dialog.getByRole('button', { name: 'К карте' }).click()
+    const recap = page.getByText(/^Последний бросок: Longsword · /)
+    await expect(recap).toBeVisible()
+    const fullscreen = page.getByRole('button', { name: 'Полноэкранный игровой стол', exact: true })
+    await fullscreen.click()
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true)
+    await expect(recap).toBeVisible()
+    await expect(button).toHaveCount(1)
+    await button.click()
+    await expect(dialog.getByRole('status')).toContainText('Longsword:')
+    await dialog.getByRole('button', { name: 'К карте' }).click()
+    await expect(button).toBeFocused()
+    expect(await page.evaluate(() => window.__uiLab.mapActions)).toEqual([])
+  })
   await scenario(
     'my turn excludes another player’s character',
     { url: myTurnUrl + '&foreign' },

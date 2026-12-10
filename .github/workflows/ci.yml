@@ -131,6 +131,9 @@ jobs:
       - name: Session recap publication and role isolation (disposable PostgreSQL only)
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/verification/session_recaps_ci.sql
 
+      - name: Atomic scene reveal and journal visibility (disposable PostgreSQL only)
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/verification/scene_reveal_ci.sql
+
       - name: Setup Node.js for isolated catalog import tests
         uses: actions/setup-node@v4
         with:
