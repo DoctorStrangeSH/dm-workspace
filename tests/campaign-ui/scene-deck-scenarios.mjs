@@ -49,6 +49,14 @@ export async function sceneDeckScenarios(scenario, expect, output) {
       expect(await page.evaluate(() => window.__uiLab.sceneRevealCalls)).toEqual([])
     }
   )
+  await scenario(
+    'missing database migration hides only the new reveal action',
+    { url: '/?screen=map&mapImage&workspace&noReveal' },
+    async (page) => {
+      await expect(page.getByRole('region', { name: /^Игровая карта/ })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Раскрыть сцену', exact: true })).toHaveCount(0)
+    }
+  )
   const myTurnUrl = '/?screen=map&mapImage&combat&current&manyTokens&role=player&myTurn&workspace'
   await scenario(
     'my turn rolls with advantage and returns to the same map',

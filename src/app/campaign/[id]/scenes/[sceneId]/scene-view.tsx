@@ -84,6 +84,7 @@ interface Props {
   initialSummonRequests: SummonRequestWithRequester[]
   campaignId: string
   isDm: boolean
+  sceneRevealReady?: boolean
   currentUserId: string | null
 }
 
@@ -100,6 +101,7 @@ export default function SceneView({
   initialSummonRequests,
   campaignId,
   isDm,
+  sceneRevealReady = false,
   currentUserId,
 }: Props) {
   const { t, lang } = useI18n()
@@ -820,7 +822,7 @@ export default function SceneView({
               >
                 {t('scenes.grid.label')}
               </Button>
-              {isDm && (
+              {isDm && sceneRevealReady && (
                 <SceneReveal
                   key={`${scene.id}:reveal`}
                   campaignId={campaignId}
